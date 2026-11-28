@@ -34,6 +34,12 @@ updates:
         update-types: ["version-update:semver-major"]
       # The same version as vpk in release-revit-autocad.yml, which Dependabot doesn't update.
       - dependency-name: Velopack
+      # Fantomas 8 needs FSharp.Core 10.0.100 or later, which conflicts with the FSharp.Core pinned on net8.0.
+      - dependency-name: Fantomas.Core
+        update-types: ["version-update:semver-major"]
+      # xunit.v3 4 uses Microsoft.Testing.Platform 2, which fails `dotnet test` in VSTest mode on .NET 10 SDK and later.
+      - dependency-name: xunit.v3
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: github-actions
     directory: / # .github/workflows; the actions in .github/actions use no other actions

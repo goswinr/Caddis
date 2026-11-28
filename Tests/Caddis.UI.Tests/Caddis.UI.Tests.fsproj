@@ -14,7 +14,9 @@
   <ItemGroup>
     <ProjectReference Include="../../Caddis.UI/Caddis.UI.fsproj" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.12.0" />
-    <PackageReference Include="xunit.v3" Version="4.0.3" />
+    <!-- Stay on xunit.v3 3: xunit.v3 4 uses Microsoft.Testing.Platform 2, which fails `dotnet test` in VSTest mode on .NET 10 SDK and later.
+         Caddis.Core.Tests still runs on VSTest with xunit 2, so the solution can't switch to the MTP mode of `dotnet test`. -->
+    <PackageReference Include="xunit.v3" Version="3.2.2" />
     <PackageReference Include="xunit.runner.visualstudio" Version="4.0.1" />
     <PackageReference Include="Avalonia.Headless.XUnit" Version="12.1.3" />
   </ItemGroup>

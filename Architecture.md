@@ -219,7 +219,7 @@ Why these constraints exist:
 | Avalonia, Avalonia.Skia, Avalonia.Themes.Fluent | 12.1.3, or 11.3.22 on net48 | UI | the panel, rendered by Skia in software |
 | Avalonia.HarfBuzz | 12.1.3, not on net48 | UI | text shaping; Avalonia 11's Skia backend includes it |
 | Avalonia.AvaloniaEdit | 12.0.0, or 11.4.1 on net48 | UI | the read-only code view with highlighting, line numbers and search |
-| Fantomas.Core | 7.0.5 | UI | the `Formatted` view of the code; its parser is independent of the FCS of the session |
+| Fantomas.Core | 7.0.5 | UI | the `Formatted` view of the code; its parser is independent of the FCS of the session. Fantomas 8 needs FSharp.Core 10, too new for net8.0 |
 | Avalonia.Win32 | 12.1.3, or 11.3.22 on net48 | Rhino, Revit, AutoCAD | Avalonia's Windows backend |
 | Avalonia.Native | 12.1.3, not on net48 | Rhino | Avalonia's Mac backend |
 | RhinoCommon | 8.19.25132.1001; 9.0.26209.18303-beta on net10.0 | Rhino | compile only, Rhino supplies it |
@@ -229,7 +229,7 @@ Why these constraints exist:
 | Velopack | 1.2.161 | Revit and AutoCAD Bootstrappers | install, update and uninstall hooks, GitHub releases as update source |
 | Ionide.KeepAChangelog.Tasks | 0.3.3 | every project, build only | sets the version from CHANGELOG.md |
 | xunit, xunit.runner.visualstudio, Microsoft.NET.Test.Sdk | 2.9.3, 3.1.5, 18.0.1 | Core tests | |
-| xunit.v3, Avalonia.Headless.XUnit | 3.2.2, 12.1.3 | UI tests | |
+| xunit.v3, Avalonia.Headless.XUnit | 3.2.2, 12.1.3 | UI tests | xunit.v3 4 uses Microsoft.Testing.Platform 2, which fails `dotnet test` in VSTest mode on .NET 10 SDK and later |
 
 ### APIs of the platform and the apps
 
