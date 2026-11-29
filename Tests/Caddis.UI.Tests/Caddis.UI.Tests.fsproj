@@ -18,7 +18,7 @@
          Caddis.Core.Tests still runs on VSTest with xunit 2, so the solution can't switch to the MTP mode of `dotnet test`. -->
     <PackageReference Include="xunit.v3" Version="3.2.2" />
     <PackageReference Include="xunit.runner.visualstudio" Version="4.0.1" />
-    <PackageReference Include="Avalonia.Headless.XUnit" Version="12.1.3" />
+    <PackageReference Include="Avalonia.Headless.XUnit" Version="12.2.0" />
   </ItemGroup>
   <ItemGroup>
     <Compile Include="PanelTests.fs" />
