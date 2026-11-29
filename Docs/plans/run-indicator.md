@@ -4,7 +4,7 @@ For the person and the agents who implement this. Read first: [AGENTS.md](../../
 the sections 7.2 to 7.5 (host interface, runs, session, threads), 9 (panel) and 10 (Rhino, with the current border).
 Update this file when a step is done or a decision changes.
 
-**State, as of 2026-12-04:** planned, nothing implemented yet.
+**State, as of 2026-12-04:** Step 0 has one window-tree observation from Revit 2025.5. Target selection and ghost handling still need verification. Implementation has not started.
 
 ## Goal
 
@@ -41,7 +41,7 @@ An own thread has none of these limits. Its costs are rules the implementation m
    Only use functions that don't send messages: `GetWindowRect`, `IsWindowVisible`, `IsIconic`, `IsHungAppWindow`, `GetWindow`, `GetAncestor`, `GetClassName`, `EnumChildWindows`, `GetDpiForWindow`, `DwmGetWindowAttribute`.
    Only the frame's own windows are moved.
 3. **DPI.** The thread sets `SetThreadDpiAwarenessContext(PER_MONITOR_AWARE_V2)` before it creates windows, so `GetWindowRect` of the app's windows returns physical pixels, whatever the app's own DPI awareness.
-4. **"Not Responding".** After about 5 s of a blocked UI thread, Windows hides the app's main window and shows a ghost window in its place. Our windows are never ghosted, since our thread keeps running, but the ghost can come above them when clicked. See [Ghost windows](#ghost-windows).
+4. **"Not Responding".** Windows may show a ghost window when the app stops processing messages. A long command can keep processing messages throughout the run. See [Ghost windows](#ghost-windows).
 5. **Lifetime.** A background thread, started at the first run, ending with the process. It must never delay the app's exit, see the AutoCAD 2025 exit hang in AGENTS.md.
 6. **Errors** on that thread are caught, logged once with `host.LogError`, and turn the indicator off for the rest of the process. The indicator must never fail or delay a run.
 
@@ -67,12 +67,15 @@ A pure state machine in Core, `RunIndicator`, tested on all target frameworks:
 
 ### Run events in FsiHost
 
-The indicator and the panel need to know when the current run changes. `FsiHost` gets an event, e.g. `RunChanged: IEvent<Run>`. It is raised:
-- when a run becomes the current one, in `Evaluate` and `StartHostRun`;
-- when the evaluation thread sets `Started`;
-- after `Complete`.
+Give each accepted run a monotonically increasing generation under the same lock that makes it current. Publish an immutable snapshot with the generation, run id, kind, mode, phase and transition time. Publish these `FsiHost.RunChanged` events outside the lock.
 
-It is raised outside FsiHost's lock, on whichever thread caused the change, so handlers must return at once: they only post to the frame thread or to Avalonia's dispatcher.
+- `Accepted` when `Evaluate` or `StartHostRun` takes the current-run slot.
+- `Started` when the evaluation or host thread picks up the run, before it executes the work.
+- `Completed` only when `Run.Complete` returns `true`, including the cancellation path in `Abandon`. An abandoned worker that returns later gets `false`.
+
+`finishRun` frees the slot before calling `Complete`, so run B can start before run A publishes its completion. Apply only the newest generation and advance phases within it. Keep the generation and last phase even after the linger expires. Check them again when a posted update or a waiting, elapsed-time or linger timer fires. A late update for A must leave B's label, panel and taskbar intact. [FsiHost.fs](../../Caddis.Core/FsiHost.fs#L436)
+
+Windows posts to the frame thread and the panel posts to Avalonia's dispatcher. On Mac, deliver the start of UI-thread work inline so Rhino can paint before the work blocks its UI thread.
 
 ### Host interface
 
@@ -86,20 +89,22 @@ type RunIndicatorSupport =
     /// Caddis.Core draws the frame and sets the taskbar. Both functions are called on the frame's own thread,
     /// so they may only use Win32 functions that send no messages, or return handles the host cached on its UI thread.
     | Win32Frame of mainWindow: (unit -> nativeint) * targets: (unit -> nativeint list)
-    /// The app draws the state itself, e.g. Rhino on Mac with its conduit. Called on any thread.
+    /// The app draws the state itself. A UI-thread start is delivered inline before the work begins.
+    /// Other updates can arrive on any thread.
     | CustomIndicator of (RunIndicatorState -> unit)
 ```
 
 `targets` lists the windows to frame. The label goes on the first one. `mainWindow` owns the taskbar button.
 This touches every host and `HeadlessHost`, see section 7.2 of Architecture.md.
+Declare `RunIndicatorState` and the run-event data in `Model.fs` before `RunIndicatorSupport` and `ICaddisHost`, so F# can compile both the interface and `FsiHost`.
 
 ### The frame thread
 
 New files in Caddis.Core, compiled after `FsiHost.fs` and before `Service.fs`:
 - `Indicator/Win32.fs`: P/Invoke for user32, gdi32 and dwmapi, plus the `ITaskbarList3` `ComImport` interface. All of it is Windows-only and guarded by an OS check, since Core also runs in Rhino on Mac.
-- `Indicator/RunFrame.fs`: the frame thread.
 - `Indicator/Taskbar.fs`: the taskbar button.
-- `Indicator/RunIndicator.fs`: the states, the texts, and the wiring to `RunChanged`.
+- `Indicator/RunFrame.fs`: the frame thread.
+- `Indicator/RunIndicator.fs`: the state transitions, label text and subscription to `RunChanged`.
 
 **Thread:**
 - A background STA thread named `Caddis run frame`, created at the first run and running a `GetMessage` loop.
@@ -129,12 +134,14 @@ Each frame sits directly above the top-level window of its target, `root = GetAn
   - `EVENT_OBJECT_LOCATIONCHANGE` of `root` and the targets;
   - `EVENT_SYSTEM_MINIMIZESTART` and `EVENT_SYSTEM_MINIMIZEEND`.
 - **Safety timer:** every 250 ms the thread checks the rectangles, the Z-order, the visibility and the cloaking, calls `targets()` again, and checks for a ghost. A missed event then costs at most 250 ms.
-- **The frame hides while:** `root` is minimized, invisible or cloaked (`DWMWA_CLOAKED`, e.g. on another virtual desktop), or the target's rectangle is empty.
+- **The frame hides while:** its effective root (the target root or its verified ghost) is minimized, invisible or cloaked (`DWMWA_CLOAKED`, e.g. on another virtual desktop), or the target's rectangle is empty. Continue checking visibility while the run state calls for a frame so it returns on restore. Taskbar progress and the badge follow the run state independently.
   If our windows become cloaked while `root` is not, they are recreated.
 
 #### Ghost windows
 
-When `IsHungAppWindow(root)` is true, the thread looks for a top-level window of class `Ghost` with the rectangle of `root`, and places the frame above it. After 5 s of a UI-thread run, the label adds `· <app> waits for it`, so the person knows why the app is "Not Responding". Verify this in step 0.
+During a UI-thread run, add `· <app> waits for it` while `IsHungAppWindow(root)` reports the host window as unresponsive. Remove the hint when it responds again. Windows controls the detection interval. [IsHungAppWindow](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-ishungappwindow)
+
+Two maximized windows on the same monitor can have identical rectangles. Before placing a frame above a ghost, step 0 must establish how to verify that the ghost belongs to the exact target root. Class and geometry alone cannot establish that association. If the association is unavailable or ambiguous, keep the normal placement and visibility rules for the original root. The taskbar still shows the run.
 
 #### Captures
 
@@ -146,21 +153,25 @@ Revit's `Document.ExportImage`, AutoCAD's `Document.CapturePreviewImage` and Rhi
 - `Running`: `SetProgressState(mainWindow, TBPF_INDETERMINATE)`.
 - `Waiting`: `TBPF_PAUSED` with `SetProgressValue(1, 1)`, a full yellow bar.
 - `Finished`: `TBPF_NOPROGRESS`.
-- From `Waiting` or `Running` until the frame hides: `SetOverlayIcon(mainWindow, badge, label)`, with the label as the text for screen readers. When the frame hides: `SetOverlayIcon(mainWindow, null, null)`.
-- The badge is an `.ico` with 16, 20, 24 and 32 px, made from [logo.png](../img/logo.png) with `makeAllSizes.ps1`. It is an embedded resource of Caddis.Core, loaded with `CreateIconFromResourceEx`, so it needs no System.Drawing.
+- Show the badge in `Waiting`, `Running` and `Finished` with `SetOverlayIcon(mainWindow, badge, label)`. The label supplies the text for screen readers. Clear the badge when the run state reaches `Hidden` after the linger. Minimizing, cloaking or losing a drawing target affects only the frame.
+- Extend the logo script to generate an embedded `.ico` with 16, 20, 24 and 32 px images. Select the entry for the desired size from the ICO directory. Pass that entry's image bytes and length to `CreateIconFromResourceEx`, which expects one `RT_ICON` payload. Release the resulting handle with `DestroyIcon` when it is no longer needed. [Logo script](../img/makeAllSizes.ps1) · [CreateIconFromResourceEx](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-createiconfromresourceex)
 - Limits:
-  - If the app sets its own taskbar progress during a run, the last call wins. Caddis clears only what it set.
+  - The host and Caddis share the main window's progress and overlay. The API has no ownership check. For example, if the host publishes progress just before Caddis enters `Finished`, Caddis's `TBPF_NOPROGRESS` clears the host's progress. Write progress only on state changes. [ITaskbarList3](https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/nn-shobjidl_core-itaskbarlist3)
   - Windows may hide badges: the setting "Show badges on taskbar apps", or small taskbar buttons on Windows 10.
 
 ### What each app frames
 
 | App | Main window, for the taskbar | Targets | Verify in step 0 |
 |---|---|---|---|
-| Revit | `UIApplication.MainWindowHandle`, already cached at start in [Addin.fs](../../Caddis.Revit/Addin.fs) | The `MDIClient` child of the main window, the area of all open views, found by class name with `EnumChildWindows` | The class name in Revit 2024 and 2026; that the area excludes the project browser and properties; tiled views |
+| Revit | `UIApplication.MainWindowHandle`, already cached at start in [Addin.fs](../../Caddis.Revit/Addin.fs) | Identify drawing-area windows using the view rectangles returned by Revit in API context. Cache verified handles for the frame thread. | Revit 2024, 2025.5 and 2026, with a single view and tiled views. Exclude the Project Browser and Properties palette. |
 | AutoCAD | `Application.MainWindow.Handle`, already cached in [Extension.fs](../../Caddis.AutoCAD/Extension.fs) | The active drawing's window, `Document.Window.Handle`, cached on the main thread at `DocumentActivated` and at start. Floating drawing windows work, since `root` is then their own window | Whether that window includes the file tabs and layout tabs, or whether `MDIClient` fits better |
 | Rhino on Windows | `RhinoApp.MainWindowHandle()` | The window that holds the docked viewports, with the label, and each floating viewport, without. Taken from `RhinoView.Handle` and cached on the UI thread at Rhino's view events | The parent of the view windows; a maximized viewport; a layout; Rhino 9 |
 | Rhino on Mac | none | `CustomIndicator`: the existing conduit, plus the label drawn with `Draw2dText` at the top middle. It can't update the time while a run blocks the UI thread | |
 | Headless | | `NoIndicator`. Tests use their own Win32 window as target, see [Tests](#tests) | |
+
+**Revit observation, 2026-12-04.** The inspected Revit 2025.5 instance (build 25.5.10.17) had 83 windows in the enumeration, including the main window. None was an `MDIClient`. A visible `AfxFrameOrView140u` child is a candidate in that layout.
+
+In step 0, read the drawing areas with `GetOpenUIViews()` and `UIView.GetWindowRectangle()` in Revit API context, as Caddis already does for viewport capture. Compare the native window rectangles in the same screen coordinates and DPI. Refresh the cached handles in API context when views or their layout change. If a target cannot be identified, omit its frame and keep the taskbar indicator. [RevitHost.fs](../../Caddis.Revit/RevitHost.fs#L297)
 
 ### Rhino changes
 
@@ -169,14 +180,14 @@ On Windows:
 - Keep the redraw after every run, which re-enables drawing a script may have turned off.
 - The redraw of all views **before** each run goes away, which makes runs faster in heavy models.
 
-On Mac, `RunBorder` stays, driven by `CustomIndicator` instead of the host's own calls.
+On Mac, `CustomIndicator` sets the conduit's label, enables it and redraws the views synchronously when `Started` arrives on Rhino's UI thread. For a UI-thread evaluation, a command run or an export, the first paint must finish before the work begins. Posting it would leave it queued behind the work. Reuse the synchronous redraw in `RunBorder.show` once per start. For updates arriving from another thread, marshal to Rhino's UI thread and recheck the run generation and phase before drawing. Keep the existing capture and print exclusions. [RunBorder.fs](../../Caddis.Rhino/RunBorder.fs#L56)
 
 ### Panel
 
 In [PanelView.fs](../../Caddis.UI/PanelView.fs):
 - While a run is waiting or running, `refreshSession` gives the session row (`fsiDot`, `fsiStatus`) the frame color as background.
 - Its text comes from the same function as the label, so the panel and the frame always say the same thing. A waiting run in Revit then shows the hint there too.
-- The panel refreshes at once on `RunChanged`, with `Dispatcher.UIThread.Post`, instead of only on its 1 s timer.
+- Post a refresh on `RunChanged` with `Dispatcher.UIThread.Post`. Read the latest indicator state when the callback executes so a delayed refresh displays the current run.
 - **Limit:** in UI-thread mode the panel runs on the app's UI thread too, so it can't repaint during a run, and usually shows a run only once it has ended. That is why the frame and the taskbar matter.
 - Check the contrast in the light and dark theme, with Avalonia 11 (net48) and 12. Use one color constant for the frame, the label and the panel. Compare it with the yellow the run list already uses for the time of a running run.
 
@@ -189,16 +200,16 @@ If decided, see [Open questions](#open-questions):
 
 ## Steps
 
-0. **Look at the window trees** in Revit 2024 and 2026, AutoCAD 2025 and Rhino 8 on Windows. Use Spy++, or a Caddis run that lists child windows with `EnumChildWindows`, `GetClassName` and `GetWindowRect`, which send no messages.
-   Also test a plain unowned popup above Revit's main window during a 10 s `Thread.Sleep` in UI-thread mode: does the ghost cover it, and is its class `Ghost`? Write the findings into this file.
-1. **Core: run events** in `FsiHost`: `RunChanged` for F# runs, command runs and exports, with tests.
-2. **Core: `RunIndicator`**: the states, the 500 ms wait, the 1.5 s linger and the texts, as pure functions with an injected clock. Tests run on all frameworks.
+0. **Verify the window targets** in Revit 2024, 2025.5 and 2026, AutoCAD 2025 and Rhino 8 on Windows. In Revit, match the native rectangles against the API drawing areas for single and tiled views. Use Spy++ or enumerate child windows with `EnumChildWindows`, `GetClassName` and `GetWindowRect`. [Revit 2025.5 observation](#what-each-app-frames)
+   Test an unowned popup during a blocking UI-thread run. Record whether a ghost appears and how to verify its association with the target root. Exercise the fallback with two maximized windows sharing the same bounds.
+1. **Core run events.** Define the event data in `Model.fs` and publish generation-tagged transitions for F# runs, commands and exports, including abandonment.
+2. **Core state machine.** Declare `RunIndicatorState` before the host interface. Implement the 500 ms wait, elapsed time, 1.5 s linger and labels as pure functions with an injected clock. Test out-of-order delivery on every framework.
 3. **Core: the frame thread**, with the Windows tests below.
-4. **Core: the taskbar button.**
+4. **Core taskbar button.** Load the selected icon image and drive progress and the badge from the run state across minimize and restore.
 5. **Host interface:** `RunIndicatorSupport` and the waiting hint in `HostInfo`; `HeadlessHost` uses `NoIndicator`.
-6. **Revit:** targets, hint, test in Revit 2024 (net48) and 2026.
+6. **Revit.** Implement the targets verified in step 0 and the waiting hint. Test in Revit 2024 (net48), 2025.5 and 2026.
 7. **AutoCAD:** targets, hint, test in AutoCAD 2025.
-8. **Rhino:** targets on Windows, `CustomIndicator` on Mac, remove the old calls, test in Rhino 8 (net8 and net48).
+8. **Rhino.** Replace the Windows conduit calls with the frame. Test Rhino 8 on Windows with net8 and net48. On Mac, verify the synchronous first paint of the conduit for scripts, commands and exports.
 9. **Panel**, with UI tests for the colors and texts of the session row.
 10. **Setting**, if decided.
 11. **Docs:**
@@ -212,27 +223,29 @@ If decided, see [Open questions](#open-questions):
 
 Automated, in Caddis.Core.Tests:
 - **States and texts:** all transitions with a fake clock: waiting after 500 ms, linger, a new run during the linger, command runs, exports, background mode. All frameworks.
+- **Event ordering.** Deliver A's completion and timer callbacks after B has started. B must keep its running label and taskbar state. Deliver a delayed start after completion of the same generation and verify it stays finished or hidden. Abandon a run, then let its old worker finish and assert it published exactly one completion.
 - **Frame (Windows only, net8.0, net10.0, net48):** a test thread creates a plain Win32 window as target. The tests check that:
   - the frame windows exist with class `CaddisRunFrame` and the right rectangles at the target's DPI;
   - they follow a move and a resize within 300 ms;
   - they hide when the target is minimized and come back when it is restored;
   - they are gone after the linger;
   - a destroyed target hides the frame without an exception.
-- **Taskbar:** calls don't throw where there is no Explorer.
+- **Taskbar.** Record the calls across a run that starts or finishes while minimized. The badge lasts through `Finished`, clears once when the linger expires, and survives frame hide and restore during the run. On Windows, load each requested image size from the embedded ICO and check that it produces a valid icon handle. Exercise the no-Explorer path separately.
 - **HeadlessHost:** shows nothing, and all existing tests still pass. `DisableTestParallelization` is already set.
 
 By hand, in each app:
-- **UI-thread run:** `Thread.Sleep 10000`: frame, label and time count; "Not Responding" after 5 s; clicking the ghost.
+- **UI-thread run on Windows.** Run `Thread.Sleep 10000` and watch the label count while the UI is blocked. If Windows reports the root as hung, check the hint. If it creates a verified ghost, click it and check placement. Repeat with a long command that keeps processing messages and verify the ordinary running label persists while the app responds.
+- **Ghost placement.** With two maximized windows of equal bounds, check that the frame never appears over an unrelated ghost. If the association is ambiguous, verify normal placement for the original root and continued taskbar feedback.
 - **Background run:** move, resize, maximize and minimize the app during the run; a second monitor with another DPI; another app's window partly over the app.
 - **Floating windows:** the app's floating palettes stay above the frame; the Caddis panel floating; Rhino's floating viewports and AutoCAD's floating drawing windows.
-- **Revit waiting:** open Options, then eval: the label shows the waiting hint; close the dialog and the run starts.
+- **Revit targets and waiting.** Check single and tiled views against their API rectangles with the Project Browser and Properties visible. Open Options and submit an evaluation in UI-thread mode. The label shows the waiting hint until the dialog closes and the run starts.
 - **AutoCAD commands:** `caddis_command` with a command that waits for input, until it is cancelled.
 - **Exports:** an export in each app.
 - **Captures:** `caddis_capture_viewport` during a background run shows no frame.
-- **Taskbar:** progress and badge on the taskbar button, also while the app is minimized.
+- **Taskbar.** Minimize during a run, then let it finish while minimized. Check progress and the badge during the run, the badge alone during the linger and a clear button afterwards. Repeat with a run started while already minimized.
 - **Desktops:** a virtual desktop switch during a run.
 - **Exit:** exiting the app during a background run.
-- **Rhino on Mac:** the conduit with its label.
+- **Rhino on Mac.** During a ten-second UI-thread evaluation, verify the border and run id are visible before Rhino becomes responsive again. Repeat with a long command and export. Verify cleanup after completion and the linger.
 
 ## Open questions
 
@@ -247,7 +260,7 @@ By hand, in each app:
 ## Risks
 
 - **Z-order:** if an event is missed, the frame can be hidden behind the app or above a window that covers it for up to 250 ms.
-- **Ghost windows** are undocumented: class name, position and timing are as observed, see step 0.
-- **Taskbar progress** can conflict with the app's own progress.
+- **Ghost windows.** Association with the exact host root still needs verification in step 0. Matching rectangles are ambiguous on maximized windows.
+- **Taskbar progress.** Host progress can overwrite Caddis progress on the same window, and Caddis cleanup can clear a host update.
 - **Screen readers** see the frame windows. Give them names, e.g. "Caddis run indicator", and keep them disabled.
 - **Viewports:** windows over a DirectX viewport may turn off independent flip while the frame shows. No visible effect is expected.
