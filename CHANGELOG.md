@@ -6,6 +6,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- In the panel's list of runs, the line of F# code is in a monospace font on a slightly gray background, so that runs of F# code (`r1`) stand out from commands (`c2`) and exports (`x3`), which stay plain text.
+
 ### Fixed
 - The description of `caddis_command` in Rhino and AutoCAD tells agents to give the names of views, layers, blocks and other things in the document without `_`. It only told them to prefix commands and options with `_`, so an agent ran `-_SetActiveViewport _Top`, which failed because Rhino has no view of that name.
 

@@ -105,7 +105,23 @@
       <Setter Property="FontSize" Value="11" />
       <Setter Property="Opacity" Value="0.7" />
       <Setter Property="VerticalAlignment" Value="Center" />
-      <Setter Property="Margin" Value="0,0,8,0" />
+      <Setter Property="Margin" Value="0,0,4,0" />
+    </Style>
+    <!-- The first line of a run in the list. F# code is in the font of code on a tint, like inline code in a text,
+         commands and exports are plain text. The tint is see-through gray, for light and dark themes and the selected row. -->
+    <Style Selector="Border.runCode">
+      <Setter Property="Padding" Value="4,0" />
+      <Setter Property="CornerRadius" Value="2" />
+      <Setter Property="HorizontalAlignment" Value="Left" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Border.runCode.fsharp">
+      <Setter Property="Background" Value="#26808080" />
+      <!-- Lower by a pixel: the font of code is less high, and sits higher in its line. -->
+      <Setter Property="Padding" Value="4,2,4,0" />
+    </Style>
+    <Style Selector="Border.runCode.fsharp > TextBlock">
+      <Setter Property="FontFamily" Value="Consolas, Menlo, Courier New" />
     </Style>
     <!-- The duration of a run in the list, muted. While the run is in progress "running .." on yellow with dark text,
          the same in light and dark themes and on the selected row. -->
@@ -359,7 +375,7 @@
         <Button x:Name="ExportAll" Grid.Column="3" Classes="small" Content="Export all" IsEnabled="False" />
       </Grid>
 
-      <!-- A row per run: the icon of its status, its id, the first line of its code, its start time and its duration,
+      <!-- A row per run: the icon of its status, its id, the first line of its code or its first command, its start time and its duration,
            or "running .." on yellow while it is in progress. The columns share their widths. -->
       <Border Grid.Row="2" Background="{DynamicResource Caddis.Surface}" BorderBrush="{DynamicResource Caddis.Border}" BorderThickness="1">
         <Panel Grid.IsSharedSizeScope="True">
@@ -379,7 +395,9 @@
                     <Path Classes="glyph" Data="{Binding StatusGlyph}" />
                   </Panel>
                   <TextBlock Grid.Column="1" Classes="runId" Text="{Binding Id}" />
-                  <TextBlock Grid.Column="2" Text="{Binding Code}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                  <Border Grid.Column="2" Classes="runCode" Classes.fsharp="{Binding IsFSharp}">
+                    <TextBlock Text="{Binding Code}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                  </Border>
                   <TextBlock Grid.Column="3" Classes="muted" Text="{Binding Started}" VerticalAlignment="Center" Margin="10,0,0,0" />
                   <Border Grid.Column="4" Classes="runTime" Classes.running="{Binding IsRunning}" Margin="6,0,6,0">
                     <TextBlock Text="{Binding Time}" />

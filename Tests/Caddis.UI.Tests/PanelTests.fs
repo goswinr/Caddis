@@ -608,6 +608,38 @@ let ``the run header names the selected run, and the list shows the status as an
     finally window.Close()
 
 [<AvaloniaFact>]
+let ``the list shows F# code in a monospace font on a tint, and commands and exports as plain text`` () =
+    use engineHost = new HeadlessHost(ignore)
+    let store = SettingsStore(Path.Combine(Path.GetTempPath(), "CaddisPanelTests", Guid.NewGuid().ToString "N"))
+    use server = new CaddisServer(engineHost, store)
+    for r in [ finished "r1" FSharpCode Succeeded "let a = 1"
+               finished "c2" HostCommands Succeeded "-_Line 0,0,0 1,1,1"
+               finished "x3" HostExport Succeeded "export all to a.obj"
+               finished "r4" FSharpCode Succeeded "// only a comment" ] do
+        server.Service.Runs.Add r
+    let view = PanelView({ host "Rhino" with Server = (fun () -> Some server) })
+    let window = Window(Content = view, Width = 600, Height = 600)
+    try
+        window.Show()
+        view.Refresh()
+        window.UpdateLayout()
+        let runs = view.FindControl<ListBox> "Runs"
+        let rows = runs.ItemsSource :?> RunRow[]
+        let codeBox (id: string) =
+            runs.ContainerFromIndex(rows |> Array.findIndex (fun row -> row.Id = id)).GetVisualDescendants()
+            |> Seq.pick (function :? Border as b when b.Classes.Contains "runCode" -> Some b | _ -> None)
+        let font (id: string) = ((codeBox id).Child :?> TextBlock).FontFamily.Name
+        Assert.Equal("let a = 1", ((codeBox "r1").Child :?> TextBlock).Text)
+        Assert.NotNull((codeBox "r1").Background)
+        Assert.StartsWith("Consolas", font "r1")
+        for id in [ "c2"; "x3" ] do
+            Assert.Null((codeBox id).Background)
+            Assert.DoesNotContain("Consolas", font id)
+        // Without a line of code the tint would be an empty box.
+        Assert.Null((codeBox "r4").Background)
+    finally window.Close()
+
+[<AvaloniaFact>]
 let ``narrow panels hide the logo, so that the status keeps the width`` () =
     let view = PanelView(host "AutoCAD")
     let window = Window(Content = view, Width = 600, Height = 600)

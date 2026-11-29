@@ -63,7 +63,7 @@ module internal StatusIcon =
 
 /// A row in the list of runs. The list's item template binds to its properties.
 /// They don't change: the list is made again when the status of a run changes.
-type RunRow(id: string, status: RunStatus, started: string, time: string, code: string, tip: string) =
+type RunRow(id: string, kind: RunKind, status: RunStatus, started: string, time: string, code: string, tip: string) =
     member _.Id = id
     /// The status in words, e.g. "runtime error".
     member _.Status = RunDetails.statusWord status
@@ -73,6 +73,9 @@ type RunRow(id: string, status: RunStatus, started: string, time: string, code: 
     member _.StatusGlyph = StatusIcon.glyph status
     /// The first line of the code that isn't a comment.
     member _.Code = code
+    /// True for F# code: its line is in the font of code on a tint, to tell it from commands and exports.
+    /// False if all its lines are comments, the tint would be an empty box.
+    member _.IsFSharp = kind = FSharpCode && code <> ""
     /// The id, the status in words and the start time.
     member _.Tip = tip
     /// When the run started, to the minute, e.g. "14:52".
@@ -360,7 +363,7 @@ type PanelView(host: PanelHost) as this =
 
     let runRow (r: Run) =
         let time = if r.Status = Running then RunDetails.runningTime else RunDetails.duration r.Duration
-        RunRow(r.Id, r.Status, RunDetails.startMinute r, time, firstCodeLine r.Code, $"{r.Id}: {RunDetails.statusWord r.Status}, started at {RunDetails.startTime r}")
+        RunRow(r.Id, r.Kind, r.Status, RunDetails.startMinute r, time, firstCodeLine r.Code, $"{r.Id}: {RunDetails.statusWord r.Status}, started at {RunDetails.startTime r}")
 
     let refreshRuns (s: CaddisServer) =
         let all = s.Service.Runs.All |> Array.rev
