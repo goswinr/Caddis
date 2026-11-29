@@ -38,7 +38,7 @@
     <ProjectReference Include="../Caddis.Core/Caddis.Core.fsproj" />
     <!-- Fantomas 7 works with both hosts' runtimes; its parser is independent of their FCS.
          Stay on 7: Fantomas 8 needs FSharp.Core 10.0.100 or later, but net8.0 must use FSharp.Core 8.0.403, the version that FCS 43.8.403 pins. -->
-    <PackageReference Include="Fantomas.Core" Version="7.0.5" />
+    <PackageReference Include="Fantomas.Core" Version="7.0.6" />
   </ItemGroup>
 
   <ItemGroup>
