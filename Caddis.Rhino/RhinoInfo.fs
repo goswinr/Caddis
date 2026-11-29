@@ -50,14 +50,16 @@ module RhinoInfo =
                         "Runs Rhino commands as if typed at the Rhino command line, like a button macro."
                         "Each item of 'commands' is one command with its inputs, they run one after the other until one does not succeed."
                         "Use the scripted version of a command, with '-', where there is one: without it many commands open a dialog, which blocks Rhino until someone clicks."
-                        "Prefix command and option names with '_' for their English names. Commands work on the selected objects, see 'select'."
+                        "Prefix command and option names with '_' for their English names."
+                        "Give the names of views, layers, blocks and other things in the document without '_', e.g. '-_SetActiveViewport Top': Rhino finds no view named '_Top'."
+                        "Commands work on the selected objects, see 'select'."
                         "Returns the result of each command, the ids of the objects they created, changed and deleted, the selection if it changed,"
                         "and what they printed to the command line, e.g. the results of _What, _Length or _Area."
                         "A command that waits for input which the macro does not give is cancelled, the result shows the prompt with its options."
                         "Each command that changes the document is one undo step in Rhino, caddis_undo undoes all of a call. Not possible while a run is in progress."
                     ]
                 commands =
-                    "The command macros, e.g. [\"-_Line 0,0,0 10,0,0\", \"_Zoom _All _Extents\"]. Inputs are separated by spaces: points as x,y,z, numbers, options with their value like '_Cap=_Yes', and '_Enter' to end a prompt."
+                    "The command macros, e.g. [\"-_Line 0,0,0 10,0,0\", \"-_SetActiveViewport Top\", \"_Zoom _All _Extents\"]. Inputs are separated by spaces: points as x,y,z, numbers, options with their value like '_Cap=_Yes', and '_Enter' to end a prompt."
                 select = "Ids (GUIDs) of objects to select before the first command, replacing the selection."
                 inputTimeoutMs =
                     $"Cancel a command that waits this long for input. 0 waits until the person in Rhino gives it, e.g. picks points for '_Pause'. Default: {CaddisService.DefaultInputTimeoutMs}."

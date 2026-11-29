@@ -6,6 +6,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- The description of `caddis_command` in Rhino and AutoCAD tells agents to give the names of views, layers, blocks and other things in the document without `_`. It only told them to prefix commands and options with `_`, so an agent ran `-_SetActiveViewport _Top`, which failed because Rhino has no view of that name.
+
 ## [0.3.9] - 2026-11-22
 
 ### Added
