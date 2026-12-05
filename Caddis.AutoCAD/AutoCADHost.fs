@@ -230,11 +230,41 @@ type AutoCADHost() =
             db.ObjectModified.AddHandler modifiedHandler
             db.ObjectErased.AddHandler erasedHandler
 
+    // --- the run indicator: the frame around the active drawing, see RunIndicatorSupport ---
+
+    /// The window of the active drawing, read on the main thread, used by the frame's thread.
+    let mutable frameTargets: nativeint list = []
+
+    /// The drawing area of a drawing's window: its largest visible child, the view, the outermost of equal size.
+    /// The drawing's window itself is an MDI child whose frame reaches outside the visible area while it is maximized,
+    /// over the file tabs. Floating drawing windows have the same view.
+    let drawingArea (window: nativeint) =
+        NativeWindows.descendants window
+        |> List.filter NativeWindows.isVisible
+        |> List.choose (fun h -> NativeWindows.rect h |> Option.map (fun (l, t, r, b) -> h, int64 (r - l) * int64 (b - t)))
+        |> List.sortByDescending snd // stable, parents come before their children
+        |> List.tryHead
+        |> Option.map fst
+        |> Option.defaultValue window
+
+    /// Call on the main thread.
+    let refreshTargets () =
+        frameTargets <-
+            try
+                match CoreApp.DocumentManager.MdiActiveDocument with
+                | null -> []
+                | doc -> [ drawingArea doc.Window.Handle ]
+            with _ ->
+                []
+
     do
         let documents = CoreApp.DocumentManager
         for doc in Seq.cast<Document> documents do
             watch doc
         documents.DocumentCreated.AddHandler(DocumentCollectionEventHandler(fun _ e -> watch e.Document))
+        refreshTargets ()
+        documents.DocumentActivated.AddHandler(DocumentCollectionEventHandler(fun _ _ -> refreshTargets ()))
+        documents.DocumentDestroyed.AddHandler(DocumentDestroyedEventHandler(fun _ _ -> refreshTargets ()))
         CoreApp.SystemVariableChanged.AddHandler(
             Autodesk.AutoCAD.ApplicationServices.SystemVariableChangedEventHandler(fun _ _ ->
                 if runActive || commandRunActive then otherChanged <- true)
@@ -706,6 +736,7 @@ type AutoCADHost() =
 
         member _.BeforeRun(run: Run) =
             if UiThread.isCurrent () then
+                refreshTargets ()
                 // 'ui' mode: the whole run is one call on the main thread. Locking first: if it fails, the run fails before anything changed.
                 let locked =
                     match CoreApp.DocumentManager.MdiActiveDocument with
@@ -804,3 +835,5 @@ type AutoCADHost() =
         member _.PressDialogButton(dialogId, button) = AutoCADDialogs.press (dialogId, button)
 
         member _.RunCommands(run, request) = runCommands run request
+
+        member _.RunIndicator = Win32Frame((fun () -> AutoCADDialogs.mainWindow), (fun () -> frameTargets))

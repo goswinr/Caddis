@@ -657,3 +657,77 @@ let ``narrow panels hide the logo, so that the status keeps the width`` () =
         window.UpdateLayout()
         Assert.True logo.IsVisible
     finally window.Close()
+
+/// A transition of a run, as FsiHost.RunChanged publishes it.
+let transition (generation: int64) (phase: RunPhase) (at: DateTime) =
+    { generation = generation; runId = $"r{generation}"; kind = FSharpCode; mode = UiThread; phase = phase; at = at }
+
+[<AvaloniaFact>]
+let ``the session row shows the label of the run indicator on its color while a run waits or runs`` () =
+    use engineHost = new HeadlessHost(ignore)
+    let store = SettingsStore(Path.Combine(Path.GetTempPath(), "CaddisPanelTests", Guid.NewGuid().ToString "N"))
+    use server = new CaddisServer(engineHost, store)
+    let indicator = server.Service.Indicator
+    let view = PanelView({ host "Revit" with Server = (fun () -> Some server) })
+    let window = Window(Content = view, Width = 600, Height = 600)
+    let row = view.FindControl<Border> "FsiRow"
+    let status = view.FindControl<TextBlock> "FsiStatus"
+    let frameColor =
+        let r, g, b = RunIndicatorColors.frame
+        Color.FromRgb(r, g, b)
+    let textColor =
+        let r, g, b = RunIndicatorColors.text
+        Color.FromRgb(r, g, b)
+    let colorOf (brush: IBrush) = (brush :?> ISolidColorBrush).Color
+    try
+        window.Show()
+        view.Refresh()
+        Assert.False(row.Classes.Contains "running")
+        Assert.DoesNotContain("Caddis", status.Text)
+        // waiting for longer than 500 ms
+        indicator.Apply(transition 1L RunPhase.Accepted (DateTime.UtcNow.AddSeconds -1.0))
+        view.Refresh()
+        window.UpdateLayout()
+        Assert.Equal("Caddis r1 waits for Headless", status.Text)
+        Assert.True(row.Classes.Contains "running")
+        Assert.Equal(frameColor, colorOf row.Background)
+        Assert.Equal(textColor, colorOf status.Foreground)
+        indicator.Apply(transition 1L RunPhase.Started (DateTime.UtcNow.AddSeconds -2.2))
+        view.Refresh()
+        Assert.Equal("Caddis running r1 · 2 s", status.Text)
+        Assert.True(row.Classes.Contains "running")
+        // finished: the panel shows the session's state again, the frame lingers
+        indicator.Apply(transition 1L RunPhase.Completed DateTime.UtcNow)
+        view.Refresh()
+        window.UpdateLayout()
+        Assert.False(row.Classes.Contains "running")
+        Assert.Null row.Background
+        Assert.DoesNotContain("Caddis", status.Text)
+        // turned off in the settings: the row shows no label
+        let checkbox = view.FindControl<CheckBox> "ShowRunIndicator"
+        Assert.True(checkbox.IsChecked.GetValueOrDefault())
+        checkbox.IsChecked <- false
+        click checkbox
+        Assert.False server.Service.Settings.showRunIndicator
+        Assert.False(store.Load().showRunIndicator)
+        indicator.Apply(transition 2L RunPhase.Started DateTime.UtcNow)
+        view.Refresh()
+        Assert.False(row.Classes.Contains "running")
+        Assert.Equal(IndicatorPhase.Hidden, indicator.State.phase)
+    finally window.Close()
+
+[<AvaloniaFact>]
+let ``a change of the run indicator refreshes the panel without waiting for its timer`` () =
+    use engineHost = new HeadlessHost(ignore)
+    let store = SettingsStore(Path.Combine(Path.GetTempPath(), "CaddisPanelTests", Guid.NewGuid().ToString "N"))
+    use server = new CaddisServer(engineHost, store)
+    let view = PanelView({ host "Rhino" with Server = (fun () -> Some server) })
+    let window = Window(Content = view, Width = 600, Height = 600)
+    let status = view.FindControl<TextBlock> "FsiStatus"
+    try
+        window.Show()
+        view.Refresh()
+        server.Service.Indicator.Apply(transition 1L RunPhase.Started DateTime.UtcNow)
+        Dispatcher.UIThread.RunJobs()
+        Assert.Equal("Caddis running r1", status.Text)
+    finally window.Close()

@@ -110,8 +110,8 @@ The `Formatted` check box switches between Fantomas formatting and the original 
 numbers match the diagnostics. `Run again` runs the code of the selected F# run as a new run.
 `Export` saves the code of the run to an `.fsx` file,
 `Export all` saves all successful F# runs to one, oldest first, each after a comment
-with its id and time, both as the code is shown, formatted or not. The `Settings` row unfolds the thread mode
-and **Start with Revit**, and shows the versions of .NET, FSharp.Core and FSharp.Compiler.Service,
+with its id and time, both as the code is shown, formatted or not. The `Settings` row unfolds the thread mode,
+**Start with Revit** and **Frame the drawing area while a run is in progress**, and shows the versions of .NET, FSharp.Core and FSharp.Compiler.Service,
 and whether this is the latest version of Caddis. Revit's latest status message is at the bottom of the panel,
 and the output groups element changes by category; Rhino's command-line options are hidden.
 
@@ -134,10 +134,19 @@ the light one the error of `r4`, with the settings unfolded.
 | --- | --- |
 | ![The Caddis panel in Revit's dark theme, with five runs and the output of the second, which created four walls](Docs/panel-dark.png) | ![The Caddis panel in Revit's light theme, with the settings unfolded and the error of the fourth run](Docs/panel-light.png) |
 
+## While a run is in progress
+
+While Caddis runs F# code or an export, a dark yellow frame surrounds the drawing area of each view that shows, also of tiled views,
+with a label such as `Caddis running r12 · 4 s` on the active one. The Project Browser and Properties are left out.
+The frame is drawn by Caddis' own windows, so its time keeps counting while a run blocks Revit, and once Windows counts Revit as not responding the label adds `Revit waits for it`.
+When a run can't start, e.g. while a dialog is open, the label says after half a second `Caddis r12 waits for Revit: finish the command or close the dialog`.
+Revit's taskbar button shows a Caddis badge during the run, also while Revit is minimized, and the panel's `F# session` row shows the label on the same yellow.
+Captures with `caddis_capture_viewport` don't include the frame. Turn it off with `Frame the drawing area while a run is in progress` in the panel's settings.
+
 ## Differences to Rhino
 - The Revit API can only be used in Revit's API context, being on the UI thread is not enough.
   Runs on the `ui` thread (the default) run inside an external event, which Revit runs only while no command, edit mode or modal dialog is active.
-  Until then a run stays `running` and its result says it has not started yet.
+  Until then a run stays `running`, its result says it has not started yet, and the frame says what it waits for.
 - A Revit dialog, e.g. 'Project Not Saved Recently' or 'Unresolved References', blocks every call until it is closed.
   `caddis_status` and the results of runs still running name an open dialog with its text and buttons.
   `caddis_dialog` lists it or presses one of its buttons (REST: `GET /dialogs`, `POST /dialog`).

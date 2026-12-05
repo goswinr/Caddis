@@ -93,6 +93,7 @@ type QueuedHost() =
         member _.Dialogs() = []
         member _.PressDialogButton(d, b) = host.PressDialogButton(d, b)
         member _.RunCommands(r, q) = host.RunCommands(r, q)
+        member _.RunIndicator = NoIndicator
 
     interface IDisposable with
         member _.Dispose() =

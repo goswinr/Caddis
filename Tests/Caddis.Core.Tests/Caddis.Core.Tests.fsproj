@@ -48,5 +48,6 @@
     <Compile Include="AgentSkillsTests.fs" />
     <Compile Include="NuGetTests.fs" />
     <Compile Include="ReleaseVersionTests.fs" />
+    <Compile Include="RunIndicatorTests.fs" />
   </ItemGroup>
 </Project>

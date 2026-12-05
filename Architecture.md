@@ -6,7 +6,7 @@ its features and API, and what it does not do, by design or not yet.
 For what Caddis does, how to install it and how to connect an agent, see the [README](README.md),
 [Caddis for Rhino](Caddis.Rhino/README.md), [Caddis for Revit](Caddis.Revit/README.md) and [Caddis for AutoCAD](Caddis.AutoCAD/README.md).
 
-This describes the code of version 0.3.5 plus the unreleased changes in [CHANGELOG.md](CHANGELOG.md), as of November 2026.
+This describes the code of version 0.3.9 plus the unreleased changes in [CHANGELOG.md](CHANGELOG.md), as of December 2026.
 
 ## Contents
 
@@ -97,7 +97,8 @@ An app plugs in by implementing one interface, `ICaddisHost`, and supplying its 
 - Undo of a run: each run is one undo step.
 - Viewport capture as PNG, with size and display mode.
 - Export to the file formats of the app, as a run with its files.
-- Rhino: command macros like typed at the command line (`caddis_command`), with cancellation of commands that wait for input; a yellow border around the viewports while a run is in progress; echo of script output to the command line; the SynchronizationContext for Rhino.Scripting and its Esc state cleared before each run; the MCP instructions suggest Rhino.Scripting.FSharp when NuGet packages can be used; runs and the scripts of Fesh.Rhino don't overlap.
+- While a run waits or runs, on Windows a dark yellow frame with a label around the drawing area, e.g. `Caddis running r12 · 4 s`, and a badge on the taskbar button, drawn by a thread of Caddis, so they stay live while a run blocks the app; see [7.13](#713-run-indicator).
+- Rhino: command macros like typed at the command line (`caddis_command`), with cancellation of commands that wait for input; on Mac a yellow border with the label around the viewports while a run is in progress; echo of script output to the command line; the SynchronizationContext for Rhino.Scripting and its Esc state cleared before each run; the MCP instructions suggest Rhino.Scripting.FSharp when NuGet packages can be used; runs and the scripts of Fesh.Rhino don't overlap.
 - Revit: runs in Revit's API context through an external event; a transaction group per run, rolled back if the run fails; Revit's warnings as notes and errors as rolled-back transactions instead of dialogs; changed elements counted per category; listing Revit's blocking dialogs and pressing their buttons (`caddis_dialog`).
 - AutoCAD: a document lock per run, which is its undo step; command macros (`caddis_command`) through `Editor.Command` in AutoCAD's command context, with cancellation of commands that wait for input and the command line from AutoCAD's history; its modal dialogs listed and their buttons pressed (`caddis_dialog`), as in Revit; the panel in a palette set, and a ribbon tab.
 
@@ -129,6 +130,7 @@ CHANGELOG.md                   Keep a Changelog, the source of the version
 README.md  Architecture.md  LICENSE (MIT)
 Caddis.Core/                   F# session, runs, HTTP server, REST, MCP, API docs. No Rhino, Revit or AutoCAD dependency
   Http/                        transport types, REST router, MCP endpoint and its text view
+  Indicator/                   the run indicator: the frame around the drawing area and the taskbar button, Windows only
 Caddis.UI/                     the shared Avalonia panel
 Caddis.Rhino/                  the Rhino plugin, a .rhp, and yak.yml
 Caddis.Revit/                  the Revit add-in, and install-dev.ps1
@@ -140,7 +142,8 @@ Caddis.AutoCAD.Bootstrapper/   the Velopack app of the AutoCAD installer
 Dev/                           a .cmd per app, e.g. Rhino8.cmd, and Start-Dev.ps1: start Rhino, Revit or AutoCAD with a local build instead of the installed Caddis
 Tests/Caddis.Core.Tests/       xUnit tests of the core with a headless host
 Tests/Caddis.UI.Tests/         xUnit v3 tests of the panel with Avalonia's headless platform
-Docs/img/                      logo, favicon and makeAllSizes.ps1, which renders them from logo.png
+Docs/img/                      logo, favicon, the badge of the taskbar button and makeAllSizes.ps1, which renders them from logo.png
+Docs/plans/                    plans of larger changes, e.g. run-indicator.md
 .github/                       workflows, packaging actions, Dependabot config, signing metadata, release notes of the Revit and AutoCAD installers
 ```
 
@@ -269,12 +272,17 @@ F# compiles files in the order of the project file, listed here in that order. L
 | [Json.fs](Caddis.Core/Json.fs) | `Json` | builds and reads `JsonNode`s |
 | [Settings.fs](Caddis.Core/Settings.fs) | `ThreadMode`, `CaddisSettings`, `SettingsStore` | the settings record and its defaults; the settings and discovery files |
 | [Output.fs](Caddis.Core/Output.fs) | `OutputKind`, `Clip` (internal), `CaptureBuffer`, `RoutingWriter` | captures output, keeping start and end |
-| [Model.fs](Caddis.Core/Model.fs) | `RunStatus`, `Diagnostic`, `ExceptionInfo`, `FileItem`, `RunOutcome`, `RunKind`, `CommandStep`, `CommandReport`, `Run`, `Proc`, `RunRegistry`, `CaptureSize`, `ExportSelection`, `CommandRequest`, `HostDialog`, `CommandToolTexts`, `McpTexts`, `HostInfo`, `ICaddisHost` | the data model and the host interface |
+| [Model.fs](Caddis.Core/Model.fs) | `RunStatus`, `Diagnostic`, `ExceptionInfo`, `FileItem`, `RunOutcome`, `RunKind`, `CommandStep`, `CommandReport`, `Run`, `Proc`, `RunRegistry`, `CaptureSize`, `ExportSelection`, `CommandRequest`, `HostDialog`, `RunPhase`, `RunTransition`, `IndicatorPhase`, `RunIndicatorState`, `RunIndicatorSupport`, `CommandToolTexts`, `McpTexts`, `HostInfo`, `ICaddisHost` | the data model and the host interface |
 | [Script.fs](Caddis.Core/Script.fs) | `ScriptState` (internal), `Script` | `Caddis.Script` for scripts |
 | [ApiDocs.fs](Caddis.Core/ApiDocs.fs) | `ApiDocs` | `caddis_describe` |
 | [AgentSkills.fs](Caddis.Core/AgentSkills.fs) | `AgentSkills` | the skill files of loaded NuGet packages, as MCP resources |
 | [Worker.fs](Caddis.Core/Worker.fs) | `WorkerThread` | a dedicated thread with a queue: background runs, and the UI thread of the headless host |
 | [FsiHost.fs](Caddis.Core/FsiHost.fs) | `FsiState`, `BusyException`, `FsiAssemblyResolver`, `EvalRequest`, `FsiHost` | the F# session and its runs |
+| [Indicator/RunIndicatorModel.fs](Caddis.Core/Indicator/RunIndicatorModel.fs) | `RunIndicatorModel` | the state machine of the run indicator and its texts, without side effects |
+| [Indicator/Win32.fs](Caddis.Core/Indicator/Win32.fs) | `Win32` (internal), `NativeWindows` | P/Invoke of user32, gdi32, shcore and dwmapi; functions for hosts that find the windows to frame |
+| [Indicator/Taskbar.fs](Caddis.Core/Indicator/Taskbar.fs) | `TaskbarProgress`, `ITaskbarButton`, `ITaskbarList3` (internal), `BadgeIcon`, `TaskbarButton` | the taskbar button, and the badge from the embedded [badge.ico](Docs/img/badge.ico) |
+| [Indicator/RunFrame.fs](Caddis.Core/Indicator/RunFrame.fs) | `RunIndicatorColors`, `RunFrameClass` (internal), `FrameWindows` (internal), `RunFrame` (internal) | the frame thread and its windows |
+| [Indicator/RunIndicator.fs](Caddis.Core/Indicator/RunIndicator.fs) | `RunIndicator` | follows `FsiHost.RunChanged`, drives the frame or the app's own indicator, gives the panel its state |
 | [Service.fs](Caddis.Core/Service.fs) | `EvalArgs`, `CommandArgs`, `CaddisService` | the operations behind REST and MCP |
 | [DesktopExtension.fs](Caddis.Core/DesktopExtension.fs), [ClaudeDesktop/relay.js](Caddis.Core/ClaudeDesktop/relay.js) | `DesktopExtension` | the extension of Claude Desktop: its manifest and `.mcpb` file with the relay and the logo as resources, and what Claude Desktop installed |
 | [McpAgents.fs](Caddis.Core/McpAgents.fs) | `McpAgent`, `AgentState`, `McpSession`, `AgentConfigs`, `AgentCli` | the config files and command line programs of Claude Code and Codex, and the extension of Claude Desktop, for the panel's `Set up` and `Switch here`; the MCP sessions of the clients with their latest request |
@@ -303,7 +311,7 @@ F# compiles files in the order of the project file, listed here in that order. L
 |---|---|---|
 | [AssemblyInfo.fs](Caddis.Rhino/AssemblyInfo.fs) | assembly attributes | the plugin GUID and description |
 | [RhinoInfo.fs](Caddis.Rhino/RhinoInfo.fs) | `RhinoInfo` | `HostInfo` and the MCP texts for Rhino |
-| [RunBorder.fs](Caddis.Rhino/RunBorder.fs) | `RunBorderConduit`, `RunBorder` | the yellow viewport border during runs |
+| [RunBorder.fs](Caddis.Rhino/RunBorder.fs) | `RunBorderConduit`, `RunBorder` | on Mac, the yellow viewport border with the label of the run |
 | [RhinoHost.fs](Caddis.Rhino/RhinoHost.fs) | `RhinoLog`, `RhinoScripting`, `Interop`, `FeshRhino`, `RhinoHost` | the `ICaddisHost` for Rhino |
 | [Updates.fs](Caddis.Rhino/Updates.fs) | `Updates` (internal) | asks Yak for a newer release, and reads from the package's `manifest.txt` whether one is installed |
 | [App.fs](Caddis.Rhino/App.fs) | `App` | the server of this Rhino and the actions of the command and panel |
@@ -410,7 +418,7 @@ There is one `CaddisServer` per app process. A second load of the Rhino plugin i
 | `LibFolders` | `--lib:` of the session, XML docs | RhinoCommon's folder, Rhino's exe folder | RevitAPI's folder | AutoCAD's folder, `AutoCADApiDocs` | none |
 | `InvokeOnUi` | runs on the UI thread, `Script.OnUi`, capture, undo, command and export runs, type-check | `RhinoApp.InvokeOnUiThread`, inline on the UI thread | the external event, inline in API context | the dispatcher of the main thread, inline on it; in background runs it locks the drawing for each call | a `WorkerThread` |
 | `CannotRunReason` | before each run | a Rhino command or a script of Fesh.Rhino is running | a transaction is open, only checked in API context | a command is in progress, or AutoCAD is not quiescent | never |
-| `BeforeRun`, `AfterRun` | on the evaluation thread around each F# run | undo record, command line capture, input watchdog, border, redraw | transaction group, change tracking, Revit's failures | document lock, which is the undo step of the run, change tracking, redraw | nothing |
+| `BeforeRun`, `AfterRun` | on the evaluation thread around each F# run | undo record, command line capture, input watchdog, redraw after the run | transaction group, change tracking, Revit's failures, finds the views to frame | document lock, which is the undo step of the run, change tracking, redraw, finds the drawing area to frame | nothing |
 | `Echo` | for all output, if `echoOutput` is on | to the command line, line by line | nothing, Revit has no command line | to the command line, line by line | nothing |
 | `Log`, `LogError` | messages of Caddis | command line, errors also in the panel | `revit.log`, errors also on the Info button and in the panel | command line and `autocad.log` | a function |
 | `Status` | `/status`, `caddis_status` | document, units, tolerance, layers | document, view, levels, via API context within 1 s | drawing, units, space, extents, layers, via the main thread within 1 s | nothing |
@@ -419,8 +427,10 @@ There is one `CaddisServer` per app process. A second load of the Rhino plugin i
 | `Undo` | on the UI thread | `_Undo`, once per undo step | posts Revit's Undo command | queues `UNDO 1` | error |
 | `Dialogs`, `PressDialogButton` | from any thread | none, error | Win32 and UI Automation | none, error | none, error |
 | `RunCommands` | on the UI thread, returns a task | `RhinoApp.RunScript` per macro, finished when it returns | fails | `Editor.Command` per macro in one `ExecuteInCommandContextAsync`, finished after the call has returned | fails |
+| `RunIndicator` | once, when the server is created | Windows: `Win32Frame` of the main window and the windows of the viewports; Mac: `CustomIndicator`, the border of `RunBorder` | `Win32Frame` of the main window and the windows of the views that show | `Win32Frame` of the main window and the drawing area | `NoIndicator` |
 
-`HostInfo` has the app name, the MCP server name, where the person copies the MCP command, the kind and a validator of object ids (GUIDs in Rhino, `Int64` element ids in Revit), and `McpTexts`, the tool descriptions written for the model.
+`HostInfo` has the app name, the MCP server name, where the person copies the MCP command, the kind and a validator of object ids (GUIDs in Rhino, `Int64` element ids in Revit), `McpTexts`, the tool descriptions written for the model,
+and `waitingHint`, what the person can do when a run waits to start, shown by the run indicator: Revit's `finish the command or close the dialog`, none in Rhino and AutoCAD.
 `McpTexts.command = None` leaves out `caddis_command` and makes `POST /command` a 400. `McpTexts.dialog = None` leaves out `caddis_dialog`.
 `McpTexts.packages` names NuGet packages that suit the app and how to use them, Rhino.Scripting.FSharp in Rhino and none in Revit. It is added to the instructions only while NuGet packages can be used.
 
@@ -503,6 +513,7 @@ The value of the last expression is its F# type with short names and its `%A` te
 - **HTTP**: the accept loop is a `backgroundTask`, not a `task`. `Start` is called on the app's UI thread, and a `task` would continue there after each request, so no request would be accepted while a run blocks the UI thread. Each request is handled with `Task.Run`.
 - **UI-thread mode**: runs go through `host.InvokeOnUi`: Rhino's UI thread, Revit's external event, or the headless worker.
 - **Background mode**: runs go to a `WorkerThread` named `Caddis FSI`, a background thread, STA on Windows so scripts can create windows. It is replaced with the session.
+- **Run frame**: on Windows a background STA thread named `Caddis run frame`, started at the first run, draws the frame around the drawing area and sets the taskbar button, see [7.13](#713-run-indicator). It never sends messages to the app's windows, so a run that blocks the UI thread doesn't block it.
 
 What a request may do while a run is in progress:
 
@@ -547,6 +558,7 @@ On .NET Framework a plugin has no binding redirects. The resolver also acts as o
 | `cancelWaitingCommands` | false | cancel Rhino commands that a script starts when they wait 3 s for input | command, panel; Rhino only |
 | `maxOutputChars` | 200000 | characters captured per output stream of a run | settings file only |
 | `extraFsiArgs` | `[]` | more arguments for FSI, e.g. `"--define:MYSYMBOL"` | settings file only |
+| `showRunIndicator` | true | the frame around the drawing area and the badge on the taskbar button while a run waits or runs, see [7.13](#713-run-indicator) | panel |
 
 Missing or invalid values fall back to the defaults; a file that can't be parsed is left alone and the defaults are used.
 
@@ -646,6 +658,46 @@ Files are listed with their local path.
 - **Packages**: the folder above the `lib` folder of each loaded assembly. An assembly loads once its type is used, so `#r` alone may not list a package yet. Assemblies of the host app are not in a package.
 - **Reading**: `resources/list` and `resources/read` look the files up at each call. Only a file that is listed is read, so no path from a request is opened; an unknown URI gets `-32002`.
 - **Size**: a resource carries its size in bytes. Resources are returned whole, so a large file like `ApiTable.md` is long; the guide says to use `caddis_describe` for one name.
+
+### 7.13 Run indicator
+
+While a run waits or runs, the person working in the app sees it, also when the app is covered, minimized, or blocked by a run on its UI thread.
+On Windows a dark yellow frame (RGB 210, 160, 0, 4 px at 96 dpi) surrounds the drawing area, with a label at the middle of its top edge, and the app's taskbar button gets a badge and a progress state.
+The panel's session row shows the same text on the same color. The plan with the reasons is [Docs/plans/run-indicator.md](Docs/plans/run-indicator.md).
+
+**Transitions**: [`FsiHost`](Caddis.Core/FsiHost.fs) gives each accepted run a generation, under the lock that makes it the current run, and publishes `RunChanged` outside the lock, on the thread where it happens:
+`Accepted` when a run takes the slot, `Started` when its thread picks it up, before the work, `Completed` only when `Run.Complete` returns true, also for an abandoned run.
+`finishRun` frees the slot before it completes the run, so the next run may start before the completion of the previous one is published.
+
+**States**: [`RunIndicatorModel`](Caddis.Core/Indicator/RunIndicatorModel.fs) applies only the newest generation and only advances phases within it, so late or reordered transitions change nothing. It is pure, with the time passed in.
+
+| State | When | Label | Taskbar |
+|---|---|---|---|
+| `Hidden` | no run, or 1.5 s after the last one ended | | nothing |
+| `Waiting` | not started 500 ms after it was accepted | `Caddis r12 waits for Revit: finish the command or close the dialog`, the hint is `HostInfo.waitingHint` | full yellow bar, badge |
+| `Running` | started | `Caddis running r12 · 4 s`, with `· background` in background mode, `running commands c13`, `exporting x14`; the time from 1 s on | moving bar, badge |
+| `Finished` | completed, for 1.5 s | `Caddis r12 finished` | badge only |
+
+During the first 500 ms of a new run, the previous run stays shown as finished while it lingers, so a series of runs doesn't flicker.
+During a run on the UI thread the frame adds `· Revit waits for it` while `IsHungAppWindow` counts the app as not responding.
+
+**[`RunIndicator`](Caddis.Core/Indicator/RunIndicator.fs)**, one per `CaddisService`, applies the transitions and hands the state to what the host's `RunIndicatorSupport` names:
+`Win32Frame` to the frame, `CustomIndicator` to the app's own drawing, inline for a start on the UI thread and with a timer for the next change, `NoIndicator` to nothing.
+`State` and the `Changed` event serve the panel. With `showRunIndicator` off the state is `Hidden`. An error is logged once with `LogError` and turns the indicator off until the app restarts; it never fails a run.
+
+**The frame thread**, [`RunFrame`](Caddis.Core/Indicator/RunFrame.fs), a background STA thread `Caddis run frame` started at the first run, with a `GetMessage` loop and a message-only window for notifications and timers:
+- It never sends a message to a window of the app, whose UI thread may be busy. It reads the app's windows only with functions that send none, e.g. `GetWindowRect`, `IsWindowVisible`, `IsIconic`, `GetWindow`, `DwmGetWindowAttribute`, and moves only its own windows. The hosts' `targets` return handles they cached on their UI thread.
+- Per target four bar windows, and the label on the first target that shows: unowned popups of the class `CaddisRunFrame`, layered, click-through, never activated, not in Alt+Tab or the taskbar, disabled and named for screen readers, painted with GDI. Unowned, because a window owned by a window of another thread shares its input queue with it.
+- Per monitor DPI aware since the thread starts, so the rectangles are physical pixels whatever the app's own DPI awareness; thickness and font follow the DPI of the target's monitor.
+- Each frame sits directly above the target's top-level window in the Z-order: below the app's own floating windows, palettes and dialogs, and below other apps that cover it. `SetWinEventHook` for the foreground, location changes and minimizing moves it at once, a 250 ms timer checks place, Z-order, visibility and the targets otherwise, and a timer fires at the next change of the state.
+- It hides while the target's top-level window is minimized, invisible or cloaked, e.g. on another virtual desktop; its windows are created when it shows and destroyed when it hides. While Windows shows a ghost of a hung window, `GhostWindowFromHungWindow`, exported by user32 but not documented, names the ghost of exactly that window, and the frame goes above it.
+- The taskbar button through `ITaskbarList3`, written only on changes, since the app may use the progress of its button too. The badge is the size of a small icon at the monitor's DPI, from [badge.ico](Docs/img/badge.ico) embedded in Caddis.Core. Without Explorer's taskbar it does nothing.
+
+**Targets**: Rhino frames its `MDIClient`, the parent of the docked viewports, with the label, and each floating viewport, read at Rhino's view events and once a second when idle.
+Revit's API gives the rectangles of the open views, not their windows: `RevitHost` finds the visible descendant of the main window with the same rectangle, in API context at each run, at `ViewActivated` and at most once a second at `Idling`, so tiled views are framed each.
+AutoCAD frames the largest visible child of the active drawing's window, its view: the drawing's own window is an MDI child whose frame reaches outside the visible area while it is maximized.
+
+Viewport captures render the view themselves, without the windows on the screen, so the frame is never in `caddis_capture_viewport`. Screen shares and recordings show it.
 
 ---
 
@@ -771,8 +823,9 @@ match server.Start() with
 The public surface a host uses:
 
 - `CaddisServer`: `Start`, `Stop`, `IsRunning`, `Port`, `Url`, `McpUrl`, `ClaudeMcpCommand`, `Service`.
-- `CaddisService`: `Settings`, `UpdateSettings`, `StartEval`, `Eval`, `WaitFor`, `StartCommands`, `SetMode`, `Check`, `Describe`, `CaptureViewport`, `StartExport`, `Dialogs`, `PressDialogButton`, `Undo`, `Status`, `RunSummary`, `RuntimeInfo`, `Fsi`, `Runs`, `Store`, `Version`.
-- `FsiHost`: `State`, `Mode`, `Current`, `Initialize`, `Evaluate`, `StartCommands`, `StartExport`, `Check`, `Cancel`, `CancelRun`, `Reset`, `SetMode`.
+- `CaddisService`: `Settings`, `UpdateSettings`, `StartEval`, `Eval`, `WaitFor`, `StartCommands`, `SetMode`, `Check`, `Describe`, `CaptureViewport`, `StartExport`, `Dialogs`, `PressDialogButton`, `Undo`, `Status`, `RunSummary`, `RuntimeInfo`, `Fsi`, `Runs`, `Store`, `Version`, `Indicator`.
+- `FsiHost`: `State`, `Mode`, `Current`, `RunChanged`, `Initialize`, `Evaluate`, `StartCommands`, `StartExport`, `Check`, `Cancel`, `CancelRun`, `Reset`, `SetMode`.
+- `RunIndicator`: `State`, `Changed`, `Apply`, `Refresh`. A host names its windows with `ICaddisHost.RunIndicator`; `NativeWindows` helps to find them without sending them messages.
 
 For the panel the app also supplies a `PanelHost` record, an Avalonia platform backend through `AvaloniaSetup.ensure`, and a docking wrapper around `EmbeddedView`.
 
@@ -796,11 +849,11 @@ PanelView (Avalonia UserControl, PanelView.axaml + PanelStyles.axaml)
 - **Native libraries**: apps don't read the plugin's `deps.json`, so SkiaSharp's and HarfBuzzSharp's natives are found by a `DllImportResolver` in `runtimes/<rid>/native`, or on .NET Framework loaded with `LoadLibrary` from `x64` or `arm64`.
 - **`PanelHost`**: the app's name, tooltip texts, optional command-line title, the noun for changed things (`objects` or `elements`), the server, the actions, the clipboard, optional settings that only Rhino and AutoCAD have, a save-file dialog, a message line (Revit), the version and an update notice, the `ErrorLog`, the palette, and a theme-change subscription.
 - **Theme**: the app supplies 16 named colors, applied as `Caddis.*` brushes within the panel's own `ThemeVariantScope`, so styles never leak into the app. Rhino takes them from `ThemeSettings`, Revit and AutoCAD from fixed light and dark palettes.
-- **Refresh**: a 1 s timer of the app calls `Refresh`, which reads the server's state. The run list is rebuilt only when ids or statuses changed.
+- **Refresh**: a 1 s timer of the app calls `Refresh`, which reads the server's state. The run list is rebuilt only when ids or statuses changed. While the view is attached, a change of the run indicator also posts a refresh to Avalonia's dispatcher, coalesced.
 - On Avalonia's Win32 backend, the host's refresh timer also checks that a posted callback runs. If it is still pending after a second, the panel re-sends the native wake-up at most once per second. This lets the panel recover when the host resumes after losing a wake-up, as seen in Revit after the upgrade of an old model was cancelled. The first wake-up sent again for a waiting callback is written to the app's log while the server runs, so a freeze shows there. [`AvaloniaSetup.createDispatcherCheck`](Caddis.UI/AvaloniaSetup.fs) binds the platform dispatcher's `Signal` method through the private `Dispatcher._impl` field in Avalonia 11 and 12. Check the binding after an Avalonia upgrade.
 - **Layout**: a status grid with a row each for the server, the F# session and the agents: a column of names, a dot for the state, the state, and the row's buttons at the right. The column of the logo and of the icons below it, and the column of the names, are `SharedSizeGroup`s, so the Settings row, the settings and the notices line up with the status. Below 420 px the logo is hidden, e.g. in AutoCAD's palette, so that the status keeps the width. Then the runs, a splitter with a grip, and the details of the selected run, 2 to 3 of the height. In Revit, its latest log line (`Message`) is at the bottom.
-- **Contents**: the server's URL while it listens, which a click copies, with a check and `Copied` for a moment, and a right-click menu that also copies the MCP URL; Start or Stop. The session's state and thread, or the run in progress with its duration; `Cancel` only while a run is in progress, enabled for background runs; `Reset`. While the server runs, the agents. A Settings row with a gear and the version of Caddis, which unfolds the settings below it: the mode, autostart, echo (Rhino and AutoCAD) and cancel-waiting-commands (Rhino only), the version text of the host, the .NET, FSharp.Core and FCS versions, and a link to GitHub. Notices with a tint and an icon: an update or a missing .NET SDK in blue; internal errors in amber, bold for unseen ones, with `Show` for the list newest first and `Clear`. Red is only for runs that failed.
-- **Runs**: newest first, with the count and `Export all` above them. A row has the icon of the status (a colored disc with a white mark, [`StatusIcon`](Caddis.UI/PanelView.fs)), the id, the first line of code that isn't a comment, for F# code in a monospace font on a gray tint and for commands and exports as plain text (`RunRow.IsFSharp`), the start time to the minute, e.g. `14:52`, and the duration as [`RunDetails.duration`](Caddis.UI/RunDetails.fs) writes it, e.g. `140 ms` or `12.2 s`; the tooltip has the status in words and the start time to the second. A run in progress shows `running ..` on yellow with dark text in place of its duration, in light and dark themes and on the selected row; its row doesn't change until its status does, so the list isn't rebuilt every second. Above the tabs, the run header shows the selected run's icon and id, its status, duration, start time and thread, the duration counting up while it runs, with the paths of its script and files in the tooltip, and `Run again` and `Export`. The `Output` tab is read-only AvaloniaEdit with the text of [`RunDetails.text`](Caddis.UI/RunDetails.fs), highlighted by [Output.xshd](Caddis.UI/Output.xshd), with Ctrl+F search; for a failed run the message, diagnostics and exception come first. The `Code` tab is read-only AvaloniaEdit with line numbers, Ctrl+F search and F# highlighting.
+- **Contents**: the server's URL while it listens, which a click copies, with a check and `Copied` for a moment, and a right-click menu that also copies the MCP URL; Start or Stop. The session's state and thread; while a run waits or runs, the label of the run indicator, e.g. `Caddis running r12 · 4 s`, on its color, `RunIndicatorColors`, the same in light and dark themes, see [7.13](#713-run-indicator), or with the indicator turned off the run with its duration. In UI-thread mode the panel runs on the app's UI thread, so it can't repaint during a run and shows it only once it ended: the frame and the taskbar show it meanwhile. `Cancel` only while a run is in progress, enabled for background runs; `Reset`. While the server runs, the agents. A Settings row with a gear and the version of Caddis, which unfolds the settings below it: the mode, autostart, echo (Rhino and AutoCAD), cancel-waiting-commands (Rhino only) and the run indicator, the version text of the host, the .NET, FSharp.Core and FCS versions, and a link to GitHub. Notices with a tint and an icon: an update or a missing .NET SDK in blue; internal errors in amber, bold for unseen ones, with `Show` for the list newest first and `Clear`. Red is only for runs that failed.
+- **Runs**: newest first, with the count and `Export all` above them. A row has the icon of the status (a colored disc with a white mark, [`StatusIcon`](Caddis.UI/PanelView.fs)), the id, the first line of code that isn't a comment, for F# code in a monospace font on a gray tint and for commands and exports as plain text (`RunRow.IsFSharp`), the start time to the minute, e.g. `14:52`, and the duration as [`RunDetails.duration`](Caddis.UI/RunDetails.fs) writes it, e.g. `140 ms` or `12.2 s`; the tooltip has the status in words and the start time to the second. A run in progress shows `running ..` on the yellow of the run indicator with dark text in place of its duration, in light and dark themes and on the selected row; its row doesn't change until its status does, so the list isn't rebuilt every second. Above the tabs, the run header shows the selected run's icon and id, its status, duration, start time and thread, the duration counting up while it runs, with the paths of its script and files in the tooltip, and `Run again` and `Export`. The `Output` tab is read-only AvaloniaEdit with the text of [`RunDetails.text`](Caddis.UI/RunDetails.fs), highlighted by [Output.xshd](Caddis.UI/Output.xshd), with Ctrl+F search; for a failed run the message, diagnostics and exception come first. The `Code` tab is read-only AvaloniaEdit with line numbers, Ctrl+F search and F# highlighting.
 - **Code actions**: `Formatted` formats with Fantomas on the thread pool, cached per run; code Fantomas can't parse is shown as it was run. `Run again` starts the selected F# run's code as a new run, keeping a user's script path for its relative `#load`. `Export` and `Export all` save `.fsx` files as shown, via the app's save dialog; `Export all` takes the successful F# runs, oldest first, each after a comment with its id and time ([`ScriptExport`](Caddis.UI/ScriptExport.fs)).
 - **AI agents**: one each for Claude Code, Codex and, if it is installed, Claude Desktop, with a dot, its name, how long ago its latest request came, and a button only when there is something to do. The state, from the agent's config file, see [7.8](#78-settings-and-files), is in the dot's color and the tooltip:
   `set up` (green) if the agent's URL for the app's MCP name has this server's port, `not set up` (gray) with `Set up`, or `set up elsewhere` (amber) with `Switch here`, whose tooltip names the other instance on that port from its discovery file and its main window's title.
@@ -838,8 +891,9 @@ PanelView (Avalonia UserControl, PanelView.axaml + PanelStyles.axaml)
 - *Undo*: `BeforeRun` opens `BeginUndoRecord "Caddis r12"` on the UI thread in both modes, `AfterRun` closes it. Document events tell whether the run changed anything; a run without changes keeps no undo record. `Command.UndoRedo` events track which record is on top, including Rhino's purge of empty records, so `caddis_undo` only undoes a run whose record is still on top, with `_Undo` because `RhinoDoc.Undo()` outside a command leaves a record open.
 - *Command line*: `RhinoApp.CommandWindowCaptureEnabled` collects what is printed during a run into the run's `CommandLine`. Caddis' own messages are written with the capture off, after an empty write that flushes what other threads queued.
 - *Echo*: script output is buffered and written to the command line line by line.
-- *Border*: a `DisplayConduit` draws a 4 px dark yellow border in every viewport during runs, commands and exports. It skips captures and prints by comparing the native pointer of the display pipeline with the view's, read from the private field `m_ptr`.
-- *Redraw*: re-enabled and forced after every run.
+- *Run indicator*: on Windows Caddis.Core's frame, see [7.13](#713-run-indicator), around Rhino's `MDIClient`, which holds the docked viewports, and around each floating viewport without the label. The windows come from `RhinoView.Handle`, read on the UI thread at the view events `Create`, `Destroy` and `SetActive`, when a document opens or closes, and once a second at `RhinoApp.Idle`, since floating or docking a viewport raises no event.
+  On Mac, where AppKit windows can only be driven from the main thread, which a run on the UI thread blocks, the [`RunBorder`](Caddis.Rhino/RunBorder.fs) conduit draws a 4 px dark yellow border in every viewport and the label at the top of the active one, as the `CustomIndicator`. A start on the UI thread arrives inline and redraws the views at once, so the border shows before the run blocks Rhino; its time can't count while it does. Updates from other threads go to the UI thread, where a later state wins over an earlier one that arrives late. The conduit skips captures and prints by comparing the native pointer of the display pipeline with the view's, read from the private field `m_ptr`.
+- *Redraw*: re-enabled and forced after every run, also after command runs and exports. Not before a run: the frame needs no redraw.
 - *Capture*: `RhinoView.CaptureToBitmap` with an optional display mode, at most 1280 px on the long edge unless a size is given.
 - *Export*: `RhinoDoc.WriteFile` for 3dm, otherwise the scripted `-_Export "<path>" _EnterEnd`, because `RhinoDoc.Export` shows options dialogs, e.g. for STL. The objects are selected for the export and the user's selection is restored. PDF is refused: it opens the print dialog. If Rhino wrote a 3dm for an unknown extension, it is deleted and reported.
 - *Command runs*: each macro runs with `RhinoApp.RunScript(docSerial, macro, echo = true)`, until one doesn't succeed. `Command.EndCommand` gives each command's English name and result. Add, delete and attribute events give the created, changed and deleted objects; the selection is reported if it changed. Each command's undo record counts, and `caddis_undo` undoes them all.
@@ -863,7 +917,9 @@ The ribbon commands enter API context too, so `Script.UiApp` works there.
 - *Transaction group*: `BeforeRun` on the UI thread with `recordUndo` starts a `TransactionGroup "Caddis r12"`. `AfterRun` assimilates it if the run succeeded and committed transactions, so it is one undo step; rolls it back if the run failed; and rolls it back with a note if the script left a transaction open. A failure to end the group makes the run a `runtimeError`. In background mode there is no group; each transaction is its own undo step and `caddis_undo` works only for a run with exactly one.
 - *Changes*: `Application.DocumentChanged` counts the script's commits and collects added, modified and deleted element ids, only for changes made in API context by Caddis during a run. Changed elements are counted per category, since Revit reports many it updates itself, e.g. schedules; the ids go to a file.
 - *Failures*: `Application.FailuresProcessing` during a run deletes warnings and lists them as notes, at most 20 different ones with counts. An error rolls back its transaction instead of Revit's dialog; `Commit` then returns `RolledBack`.
-- *Late start*: a note if Revit started a run more than 2 s after it was requested.
+- *Late start*: a note if Revit started a run more than 2 s after it was requested. Meanwhile the run indicator shows `Caddis r12 waits for Revit: finish the command or close the dialog`, from `RevitInfo.info.waitingHint`.
+- *Run indicator*: the frame of Caddis.Core, see [7.13](#713-run-indicator), around each open view that shows, the active one with the label: tiled views get a frame each, the Project Browser and Properties none.
+  `UIView.GetWindowRectangle` gives the drawing area of each view, without its scroll bars, and `RevitHost` takes the outermost visible descendant of Revit's main window with exactly that rectangle, an `AfxFrameOrView140u` in Revit 2026.5. It looks again in API context at each run, at `ViewActivated`, and at most once a second at `Idling`, so the frame's thread only reads the handles.
 - *Status*: through the external event, waiting at most 1 s; otherwise the previous status with `revitBusy`.
 - *Capture*: `Document.ExportImage` of the whole view or its crop region, not the window's zoom; a display style is set in a transaction group that is rolled back.
 - *Export*: by extension with `Document.Export`. dwg, dxf, dgn, sat, pdf, dwf and dwfx from the active view; fbx, obj, stl, step and sat from a 3D view, the active one or `{3D}`; ifc and nwc from the whole model. With `selected` or `objectIds` the elements are isolated in the view in a rolled-back group, not possible on sheets. IFC, DWF and DWFX run inside a rolled-back transaction; DGN uses Revit's V8 seed file from `ACADInterop`; nwc needs the Navisworks exporter; STEP needs Revit 2025.
@@ -928,6 +984,7 @@ In background mode it asks the main thread, and rejects the run if it doesn't an
   A run that changed only the view or a system variable, e.g. `Editor.SetCurrentView`, fires none of them but is an undo step too: `Document.ViewChanged` and `SystemVariableChanged` mark it, so that `caddis_undo` refuses to undo an earlier run.
 - *Undo*: `caddis_undo` queues `UNDO 1` with `SendStringToExecute`, only if the run's drawing is active and the run is the latest undo step. Any command (`CommandWillStart`), a change of a database, or a change of the view outside a run makes it refuse. The redraw after a run doesn't count.
 - *Redraw*: `FlushGraphics` and `Editor.UpdateScreen` after every run.
+- *Run indicator*: the frame of Caddis.Core, see [7.13](#713-run-indicator), around the active drawing's view: the largest visible child of `Document.Window`. That window itself is an MDI child whose frame reaches outside the visible area while it is maximized, over the file tabs. The layout tabs are in the status bar, outside the frame. Read on the main thread at `DocumentActivated`, `DocumentDestroyed`, start, and each run in UI-thread mode.
 - *Echo*: script output is buffered and written to the command line line by line, each line starting with a line break as AutoCAD's own messages do.
   Empty lines are held back until a line that isn't empty follows, so the empty lines at the end of the output, e.g. after F# Interactive's `val it`, are left out.
 - *Command line of F# runs*: `BeforeRun` reads the history of the command line and starts [`AutoCADLog`](Caddis.AutoCAD/Log.fs) counting the lines Caddis writes, its echo and its messages.
@@ -1008,8 +1065,8 @@ In background mode it asks the main thread, and rejects the run if it doesn't an
 
 | Project | Frameworks | Tests | Runner |
 |---|---|---|---|
-| [Caddis.Core.Tests](Tests/Caddis.Core.Tests) | net8.0, net10.0, net48 | 111 test methods | xUnit 2, not in parallel: output capture redirects `Console.Out` for the whole process |
-| [Caddis.UI.Tests](Tests/Caddis.UI.Tests) | net8.0, net10.0 | 9 test methods, two of them run for both Rhino and Revit | xUnit v3 with Avalonia's headless platform, not in parallel |
+| [Caddis.Core.Tests](Tests/Caddis.Core.Tests) | net8.0, net10.0, net48 | 158 test methods | xUnit 2, not in parallel: output capture redirects `Console.Out` for the whole process |
+| [Caddis.UI.Tests](Tests/Caddis.UI.Tests) | net8.0, net10.0 | 15 test methods, two of them run for both Rhino and Revit | xUnit v3 with Avalonia's headless platform, not in parallel |
 
 | File | Covers |
 |---|---|
@@ -1018,15 +1075,18 @@ In background mode it asks the main thread, and rejects the run if it doesn't an
 | HostTests (14) | host texts and names, hosts without commands, id formats, settings per host, exports as runs, dialogs, grouped changes, runs that have not started, finalization failures |
 | AgentTests (12) | the agents' config files and commands, their state, re-reading changed configs; the step-by-step texts of `Set up` and `Switch here`; the agent of an MCP client by its name or user agent, the latest request of each session, and how long ago in words; two servers handing the port over once idle, cancelled and done, with the note to a moved session, which has no client name in the new one; another app's port refused, a free one taken; `Set up` with the real `claude` and `codex` in a temporary config folder, where they are installed |
 | DesktopTests (7) | the extension's manifest and `.mcpb` file, what Claude Desktop installed and its settings, where its MSIX package keeps them, `Set up` opening the extension; the relay with Node, where it is installed: messages to Caddis and back, and without Caddis its tools, errors and the `list_changed` once Caddis starts |
-| CommandTests (10) | command runs, input timeouts, argument checks, cancellation, notes and objects in MCP |
+| CommandTests (12) | command runs, input timeouts, argument checks, cancellation, notes and objects in MCP |
 | BackgroundTests (9) | background evaluation, `OnUi`, 409, cancel, timeout, `OnUi` callbacks during cancellation |
 | ApiDocsTests (12) | signatures, docs, short names, curried functions, filters, out parameters, enums, large types, suggestions, namespaces, search, XML doc files that are not well-formed |
 | AgentSkillsTests (4) | package folders of assemblies, the skill files in `skills` and their URIs |
 | OutputTests (7) | the capture buffer and clipping |
-| PanelTests (9) | XAML loads with the host's options, Errors, theme scope, code view, Run again, output with commands and grouped changes, Export and Export all, the agents' states, latest requests, buttons, tooltips and copied commands |
+| NuGetTests (9) | finding the .NET SDK for `#r "nuget:"`, and the advice when it is missing |
+| ReleaseVersionTests (2) | comparing release versions |
+| RunIndicatorTests (21) | the states and labels of the run indicator with a fake clock, late and reordered transitions, the transitions FsiHost publishes for F# runs, commands and abandoned runs; on Windows the frame around a window of the test: its rectangles at the DPI, following a move, hiding while minimized, the linger, a destroyed target; the taskbar calls, also while minimized; each size of the badge |
+| PanelTests (15) | XAML loads with the host's options, Errors, theme scope, code view, Run again, output with commands and grouped changes, Export and Export all, the agents' states, latest requests, buttons, tooltips and copied commands, the session row with the run indicator's label and color, and its setting |
 
 Tests use [`HeadlessHost`](Caddis.Core/HeadlessHost.fs), whose UI thread is a `WorkerThread`, and `QueuedHost` in [Helpers.fs](Tests/Caddis.Core.Tests/Helpers.fs), which holds UI calls back like Revit holds its external event during a dialog.
-Rhino, Revit and AutoCAD themselves are tested by hand.
+Rhino, Revit and AutoCAD themselves are tested by hand. The frame tests create windows on the screen for a few seconds.
 
 ---
 
@@ -1134,7 +1194,12 @@ What someone might expect from an MCP server or a scripting host, and what Caddi
   - With Trusted Signing, the detached signature could come from `signtool sign /dlib Azure.CodeSigning.Dlib.dll /dmdf .github/signing-metadata.json /fd SHA256 /p7 <dir> /p7ce DetachedSignedData /p7co 1.2.840.113549.1.7.1`, not tested: whether the dlib supports `/p7` is unknown. Or from .NET's `SignedCms` with an `RSA` of the package `Azure.Developer.TrustedSigning.CryptoProvider`. In release-revit-autocad.yml the step would come after `mcpb pack`, in the Azure login session.
   - Trusted Signing's certificates are valid for 3 days. The MCPB check, and the open PRs that implement it (#195, #255, #286), check the certificate chain at the current time and ignore RFC 3161 timestamps. So even once the check works, such a signature would read as untrusted 3 days after the release.
   - Only the three extensions attached to a release could be signed. `Set up` in the panel writes its `.mcpb` on the user's computer, with that server's port and tools, and there is no key there.
-- **Not tested yet**: Mac, Windows on ARM64, AutoCAD 2026, the net8.0 build of Caddis.AutoCAD, zooming with the mouse in AutoCAD before caddis_undo, the port-change warning in Rhino, several Revit ribbon buttons, the Revit pane's Start/Stop and Cancel. Handing the port over is tested with two servers in one process, not yet with two Revits, nor with open sessions of Claude Code and Codex.
+- **Run indicator**: if an event of `SetWinEventHook` is missed, the frame can be behind the app or above a window that covers it for up to 250 ms.
+  `GhostWindowFromHungWindow` is exported by user32 but not documented; without it the frame stays with the hung window, below its ghost. Windows shows a ghost only after someone clicks the hung window, which was not tested.
+  The app and Caddis share the progress and the badge of the taskbar button, Windows has no owner for them: Caddis writes only on its own changes, but its `NoProgress` at the end of a run clears progress the app may have set.
+  Screen readers see the frame's windows, named `Caddis run indicator`, the label with its text. Windows over a DirectX viewport may turn off its independent flip while the frame shows, no visible effect was seen.
+  Revit 2026.5 and AutoCAD 2025 hang on exit on the test computer, also with the released Caddis and without any run; the frame's thread is a background thread and doesn't delay the exit, tested in Rhino 8.
+- **Not tested yet**: Mac, also the border with the label, Windows on ARM64, AutoCAD 2026, the net8.0 build of Caddis.AutoCAD, zooming with the mouse in AutoCAD before caddis_undo, the port-change warning in Rhino, several Revit ribbon buttons, the Revit pane's Start/Stop and Cancel; the run indicator in Revit 2024 and 2025, Rhino 9, on a second monitor with another DPI, across virtual desktops, and with a ghost window. Handing the port over is tested with two servers in one process, not yet with two Revits, nor with open sessions of Claude Code and Codex.
 
 ---
 

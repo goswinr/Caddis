@@ -46,6 +46,7 @@ type HeadlessHost(log: string -> unit) =
             exportObjectIds = "Ids (GUIDs) of the objects to export. Overrides 'objects'."
             dialog = None
         }
+        waitingHint = None
     }
 
     new() = new HeadlessHost(fun s -> eprintfn "%s" s)
@@ -69,6 +70,7 @@ type HeadlessHost(log: string -> unit) =
         member _.Dialogs() = []
         member _.PressDialogButton(_, _) = Error "There is no host app with dialogs."
         member _.RunCommands(_, _) = failwith "Running commands needs a host app like Rhino or AutoCAD."
+        member _.RunIndicator = NoIndicator
 
     interface IDisposable with
         member _.Dispose() = ui.Stop()

@@ -4,7 +4,8 @@ For the person and the agents who implement this. Read first: [AGENTS.md](../../
 the sections 7.2 to 7.5 (host interface, runs, session, threads), 9 (panel) and 10 (Rhino, with the current border).
 Update this file when a step is done or a decision changes.
 
-**State, as of 2026-12-04:** Step 0 has one window-tree observation from Revit 2025.5. Target selection and ghost handling still need verification. Implementation has not started.
+**State, as of 2026-12-05:** Steps 0 to 11 are implemented and released in 0.3.10. Automated tests pass on net8.0, net10.0 and net48 (Core) and net8.0 and net10.0 (UI).
+Tested by hand in Rhino 8 on .NET 8 and on .NET Framework, Revit 2026.5 and AutoCAD 2025 on Windows, see [Results](#results-2026-12-05). Not tested: Mac, Revit 2024 and 2025, Rhino 9, a ghost window, a second monitor, virtual desktops.
 
 ## Goal
 
@@ -28,6 +29,10 @@ When a run waits to start, e.g. in Revit while a dialog is open, the label says 
 | Also in the panel and on the taskbar button | The panel shows details; the taskbar shows it while the app is minimized or covered |
 | Rhino on Mac keeps the `DisplayConduit` of [RunBorder.fs](../../Caddis.Rhino/RunBorder.fs) and gets the label from it | On Mac, AppKit windows can only be driven from the main thread, which a UI-thread run blocks, so there is no own-thread overlay |
 | AutoCAD's status bar: **not decided** | See [Open questions](#open-questions) |
+| The setting `showRunIndicator`, on by default, with a checkbox in the panel (2026-12-05) | The suggestion of open question 3: a way out if the frame disturbs. It turns off the frame, the badge and the panel's label together |
+| Rhino's floating viewports get a frame without label (2026-12-05) | The suggestion of open question 4 |
+| A ghost window is found with `GhostWindowFromHungWindow` (2026-12-05) | Exported by user32 since Vista but not documented. It names the ghost of exactly the hung window, which rectangles and classes can't. Without it the frame stays with the hung window |
+| The frame thread pulls the current state instead of a queue of updates (2026-12-05) | Other threads only post `WM_APP`, coalesced; the thread reads `RunIndicator.State` when it gets to it, so it never draws an outdated state |
 
 ## Why its own thread, and what that costs
 
@@ -62,7 +67,7 @@ A pure state machine in Core, `RunIndicator`, tested on all target frameworks:
 - Command runs read `Caddis running commands c13 · 2 s`. Exports read `Caddis exporting x14`.
 - The waiting hint is the app's own text, a new field of `HostInfo`. Revit names the command or dialog, as its MCP instructions do. Other apps can use a generic "waits for <app>".
 - **Why it lingers:** most runs take less than 100 ms. Without the 1.5 s linger, they would flash for a single frame, and a series of runs would flicker. The copies of Claude in Chrome's glow fade 2.5 s after the last action for the same reason.
-- A new run replaces `Finished` at once.
+- A new run replaces `Finished` as soon as it starts. While it waits less than 500 ms, the previous run stays shown as finished during its linger, so the frame doesn't disappear for a moment between two runs (2026-12-05).
 - `caddis_check` and `caddis_capture_viewport` are not runs and show nothing, as today in Rhino.
 
 ### Run events in FsiHost
@@ -76,6 +81,7 @@ Give each accepted run a monotonically increasing generation under the same lock
 `finishRun` frees the slot before calling `Complete`, so run B can start before run A publishes its completion. Apply only the newest generation and advance phases within it. Keep the generation and last phase even after the linger expires. Check them again when a posted update or a waiting, elapsed-time or linger timer fires. A late update for A must leave B's label, panel and taskbar intact. [FsiHost.fs](../../Caddis.Core/FsiHost.fs#L436)
 
 Windows posts to the frame thread and the panel posts to Avalonia's dispatcher. On Mac, deliver the start of UI-thread work inline so Rhino can paint before the work blocks its UI thread.
+`Started` is published before `CannotRunReason`, so a rejected run shows as running for a moment, then finished.
 
 ### Host interface
 
@@ -101,10 +107,11 @@ Declare `RunIndicatorState` and the run-event data in `Model.fs` before `RunIndi
 ### The frame thread
 
 New files in Caddis.Core, compiled after `FsiHost.fs` and before `Service.fs`:
+- `Indicator/RunIndicatorModel.fs`: the pure state machine and the label texts, before the frame, which needs the hung hint. (2026-12-05)
 - `Indicator/Win32.fs`: P/Invoke for user32, gdi32 and dwmapi, plus the `ITaskbarList3` `ComImport` interface. All of it is Windows-only and guarded by an OS check, since Core also runs in Rhino on Mac.
 - `Indicator/Taskbar.fs`: the taskbar button.
 - `Indicator/RunFrame.fs`: the frame thread.
-- `Indicator/RunIndicator.fs`: the state transitions, label text and subscription to `RunChanged`.
+- `Indicator/RunIndicator.fs`: applies the transitions of `RunChanged`, drives the frame or the custom indicator, and gives the panel its state.
 
 **Thread:**
 - A background STA thread named `Caddis run frame`, created at the first run and running a `GetMessage` loop.
@@ -171,6 +178,12 @@ Revit's `Document.ExportImage`, AutoCAD's `Document.CapturePreviewImage` and Rhi
 
 **Revit observation, 2026-12-04.** The inspected Revit 2025.5 instance (build 25.5.10.17) had 83 windows in the enumeration, including the main window. None was an `MDIClient`. A visible `AfxFrameOrView140u` child is a candidate in that layout.
 
+**Step 0, 2026-12-05:**
+- **Revit 2026.5** (26.5.0.55): `UIView.GetWindowRectangle` equals the `GetWindowRect` of an `AfxFrameOrView140u`, read on Revit's UI thread, exactly, for a single sheet and for four tiled views. Its parent, the view's MDI child frame, is 17 px larger: the scroll bars. So the exact match frames the drawing area without the scroll bars, the Project Browser and Properties stay outside.
+- **AutoCAD 2025** (R25.0.189): `Document.Window.Handle` is the maximized MDI child, `(-8, 151, 3064, 2087)` in a main window at `(-8, -8, 3840, 2168)`: its frame reaches outside the visible area and over the file tabs. The `MDIClient` and the drawing's view, an `Afx:...:28` window with an `ACADDM_CHILD_DXGI_FLIP_MODE_VIEW_CLASS` child, are both `(0, 182, 3056, 2079)`, the drawing area without the file tabs; the layout tabs are in the status bar below. Caddis frames the largest visible descendant of the drawing's window, which also works for floating drawing windows.
+- **Rhino 8** (8.x on .NET 8 and .NET Framework): `RhinoView.Handle` is an `Afx:...:28` window, in an MDI child frame, in the `MDIClient`, which holds all docked viewports. A floating viewport is an `AfxFrameOrView140u` top-level window owned by Rhino's main window.
+- **Ghost windows**: not seen. Windows creates a ghost only after someone clicks the hung window, which these tests didn't do. `IsHungAppWindow` reported each app as hung about 5 s into a blocking run.
+
 In step 0, read the drawing areas with `GetOpenUIViews()` and `UIView.GetWindowRectangle()` in Revit API context, as Caddis already does for viewport capture. Compare the native window rectangles in the same screen coordinates and DPI. Refresh the cached handles in API context when views or their layout change. If a target cannot be identified, omit its frame and keep the taskbar indicator. [RevitHost.fs](../../Caddis.Revit/RevitHost.fs#L297)
 
 ### Rhino changes
@@ -200,19 +213,19 @@ If decided, see [Open questions](#open-questions):
 
 ## Steps
 
-0. **Verify the window targets** in Revit 2024, 2025.5 and 2026, AutoCAD 2025 and Rhino 8 on Windows. In Revit, match the native rectangles against the API drawing areas for single and tiled views. Use Spy++ or enumerate child windows with `EnumChildWindows`, `GetClassName` and `GetWindowRect`. [Revit 2025.5 observation](#what-each-app-frames)
+0. **Done.** **Verify the window targets** in Revit 2024, 2025.5 and 2026, AutoCAD 2025 and Rhino 8 on Windows. In Revit, match the native rectangles against the API drawing areas for single and tiled views. Use Spy++ or enumerate child windows with `EnumChildWindows`, `GetClassName` and `GetWindowRect`. [Revit 2025.5 observation](#what-each-app-frames)
    Test an unowned popup during a blocking UI-thread run. Record whether a ghost appears and how to verify its association with the target root. Exercise the fallback with two maximized windows sharing the same bounds.
-1. **Core run events.** Define the event data in `Model.fs` and publish generation-tagged transitions for F# runs, commands and exports, including abandonment.
-2. **Core state machine.** Declare `RunIndicatorState` before the host interface. Implement the 500 ms wait, elapsed time, 1.5 s linger and labels as pure functions with an injected clock. Test out-of-order delivery on every framework.
-3. **Core: the frame thread**, with the Windows tests below.
-4. **Core taskbar button.** Load the selected icon image and drive progress and the badge from the run state across minimize and restore.
-5. **Host interface:** `RunIndicatorSupport` and the waiting hint in `HostInfo`; `HeadlessHost` uses `NoIndicator`.
-6. **Revit.** Implement the targets verified in step 0 and the waiting hint. Test in Revit 2024 (net48), 2025.5 and 2026.
-7. **AutoCAD:** targets, hint, test in AutoCAD 2025.
-8. **Rhino.** Replace the Windows conduit calls with the frame. Test Rhino 8 on Windows with net8 and net48. On Mac, verify the synchronous first paint of the conduit for scripts, commands and exports.
-9. **Panel**, with UI tests for the colors and texts of the session row.
-10. **Setting**, if decided.
-11. **Docs:**
+1. **Done.** **Core run events.** Define the event data in `Model.fs` and publish generation-tagged transitions for F# runs, commands and exports, including abandonment.
+2. **Done.** **Core state machine.** Declare `RunIndicatorState` before the host interface. Implement the 500 ms wait, elapsed time, 1.5 s linger and labels as pure functions with an injected clock. Test out-of-order delivery on every framework.
+3. **Done.** **Core: the frame thread**, with the Windows tests below.
+4. **Done.** **Core taskbar button.** Load the selected icon image and drive progress and the badge from the run state across minimize and restore.
+5. **Done.** **Host interface:** `RunIndicatorSupport` and the waiting hint in `HostInfo`; `HeadlessHost` uses `NoIndicator`.
+6. **Done, tested in Revit 2026.5 only.** **Revit.** Implement the targets verified in step 0 and the waiting hint. Test in Revit 2024 (net48), 2025.5 and 2026.
+7. **Done.** **AutoCAD:** targets, hint, test in AutoCAD 2025. No hint: AutoCAD's runs wait only for a dialog or a command, and the generic text says enough.
+8. **Done, not tested on Mac.** **Rhino.** Replace the Windows conduit calls with the frame. Test Rhino 8 on Windows with net8 and net48. On Mac, verify the synchronous first paint of the conduit for scripts, commands and exports.
+9. **Done.** **Panel**, with UI tests for the colors and texts of the session row. The run list's `running ..` uses the same yellow now.
+10. **Done.** **Setting**, decided as suggested.
+11. **Done**, without new screenshots. **Docs:**
     - Architecture.md: a new section 7.x "Run indicator", plus the host interface table in 7.2, the panel in 9, the border in 10, and sections 11, 12, 14 (tests) and 16 (risks).
     - README.md features and settings.
     - Caddis.Rhino/README.md and its screenshots of the run border.
@@ -247,12 +260,30 @@ By hand, in each app:
 - **Exit:** exiting the app during a background run.
 - **Rhino on Mac.** During a ten-second UI-thread evaluation, verify the border and run id are visible before Rhino becomes responsive again. Repeat with a long command and export. Verify cleanup after completion and the linger.
 
+## Results, 2026-12-05
+
+Screenshots composed of the app's window and the frame's windows, each with `PrintWindow`, so no other app is in them.
+`PrintWindow` on a window whose UI thread is blocked waits for the run, so captures during a blocking run use the app's window from before the run.
+
+| Test | Rhino 8 (.NET 8, .NET Framework) | Revit 2026.5 | AutoCAD 2025 |
+|---|---|---|---|
+| UI-thread run: frame and label count while the app is blocked | yes, with `Rhino waits for it` after about 5 s | yes, `Revit waits for it` | yes, `AutoCAD waits for it` |
+| Frame around the drawing area only | `MDIClient` of the docked viewports | the view, also four tiled views each, label on the active one | the view, without file and layout tabs and the palette |
+| Waiting run | not tried | `Caddis r8 waits for Revit: finish the command or close the dialog` while Options was open, then started and finished | not tried |
+| Background run: move, resize, minimize, restore | frame follows within one poll of 300 ms, hides while minimized, comes back | | |
+| Floating windows | a floating viewport gets a frame without label, Rhino's floating panel stays above the frame | | |
+| Commands, exports | `Caddis running commands c10 · 3 s` | | `Caddis running commands c2 · 2 s`, cancelled at its prompt |
+| Capture during a background run | no frame pixels | | no frame pixels |
+| Taskbar | badge and progress during the run, badge during the linger, cleared after | | |
+| Panel | session row with the label on yellow, Avalonia 11 on .NET Framework | session row with the label on yellow, Avalonia 12 | |
+| Exit during a background run | exits in 3 s | Revit 2026.5 hangs on exit also with the released Caddis and without runs | not tried: AutoCAD 2025 hangs on exit |
+
 ## Open questions
 
 1. **AutoCAD status bar:** not decided yet. A pane through the public `Application.StatusBar.Panes` is possible, but AutoCAD's UI thread draws it, so during a UI-thread run it freezes like the panel. It adds little to the frame and the taskbar. A permanent pane such as "Caddis on 7830" that opens the panel would show the server's state rather than the runs. Suggestion: decide after the frame is in use.
 2. **Linger:** is 1.5 s right?
-3. **Setting:** a setting to turn the indicator off? Suggestion: yes, on by default.
-4. **Rhino's floating viewports:** frame them too? Suggestion: yes, without a label.
+3. **Setting:** a setting to turn the indicator off? Suggestion: yes, on by default. Implemented so, 2026-12-05.
+4. **Rhino's floating viewports:** frame them too? Suggestion: yes, without a label. Implemented so, 2026-12-05.
 5. **Clickable label:** clicking it could open the panel, or cancel a background run. The label window would then not be click-through. Suggestion: later.
 6. **Waiting delay:** is showing the waiting state after 500 ms right?
 7. **Mac badge:** a Dock badge for Rhino on Mac (`NSDockTile.badgeLabel`). Suggestion: later.
@@ -260,7 +291,7 @@ By hand, in each app:
 ## Risks
 
 - **Z-order:** if an event is missed, the frame can be hidden behind the app or above a window that covers it for up to 250 ms.
-- **Ghost windows.** Association with the exact host root still needs verification in step 0. Matching rectangles are ambiguous on maximized windows.
+- **Ghost windows.** `GhostWindowFromHungWindow` is undocumented; a ghost was not seen in the tests.
 - **Taskbar progress.** Host progress can overwrite Caddis progress on the same window, and Caddis cleanup can clear a host update.
 - **Screen readers** see the frame windows. Give them names, e.g. "Caddis run indicator", and keep them disabled.
 - **Viewports:** windows over a DirectX viewport may turn off independent flip while the frame shows. No visible effect is expected.

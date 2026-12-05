@@ -96,4 +96,5 @@ module RhinoInfo =
         objectIdKind = "an object id (a GUID)"
         isObjectId = fun s -> fst (Guid.TryParse s)
         mcp = mcp
+        waitingHint = None
     }

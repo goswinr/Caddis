@@ -63,14 +63,19 @@ The settings are saved in `%AppData%\Caddis\settings-rhino.json` on Windows and 
 
 ## While a run is in progress
 
-All viewports get a dark yellow border while Caddis runs F# code, Rhino commands or an export,
-so you can see when something other than you is working in Rhino:
+While Caddis runs F# code, Rhino commands or an export, a dark yellow frame surrounds the viewports,
+with a label at the top such as `Caddis running r12 · 4 s`, so you can see when something other than you is working in Rhino:
 
-- On the `UI thread` (the default) Rhino is blocked until the run ends. The border tells you why.
-- On a `Background thread` Rhino stays usable, and the border warns you that a script may change the document while you work.
+- On the `UI thread` (the default) Rhino is blocked until the run ends. The frame tells you why, and its time keeps counting.
+  Once Windows counts Rhino as not responding, the label adds `Rhino waits for it`.
+- On a `Background thread` Rhino stays usable, and the frame warns you that a script may change the document while you work. The label says `background`.
 
-The border is drawn on layout pages but not around their details.
-Captures with `caddis_capture_viewport`, `RhinoView.CaptureToBitmap` or `ViewCaptureToFile`, and prints, don't include it.
+A floating viewport gets a frame of its own. Rhino's taskbar button shows a Caddis badge during the run, also while Rhino is minimized.
+A finished run stays shown for 1.5 s, so that short runs don't flash.
+On Windows the frame is drawn by Caddis' own windows, not by Rhino, so Rhino doesn't redraw the viewports for it, and captures with `caddis_capture_viewport`, `RhinoView.CaptureToBitmap` or `ViewCaptureToFile`, and prints, don't include it.
+On Mac Rhino draws a border with the label in every viewport instead; it can't count while a run blocks Rhino.
+
+Turn it off with `Frame the drawing area while a run is in progress` in the panel's settings.
 
 ## The Caddis panel
 
@@ -87,12 +92,12 @@ Both screenshots were taken in Rhino 9.0 with Caddis 0.3.6, during and after the
 <summary>What the panel shows</summary>
 
 - `Server` shows where the server listens. A click on the URL copies it, a right-click also offers the URL that agents call. Its tooltip lists the latest request of each MCP client. `Start` / `Stop` the server.
-- `F# session` shows its state and thread mode, or the run in progress. `Cancel` stops a run on the background thread while it is in progress, `Reset` starts a new F# session.
+- `F# session` shows its state and thread mode, or, while a run waits or runs, the label of the frame on its yellow, e.g. `Caddis running r12 · 4 s`. `Cancel` stops a run on the background thread while it is in progress, `Reset` starts a new F# session.
 - While the server runs, `Agents` shows whether Claude Code, Codex and Claude Desktop are set up for this Rhino:
   a green dot if they are, amber if they are set up for another app, gray if they aren't set up, with `Set up` or `Switch here`,
   and how long ago their latest request came, see [Connect an AI agent](../README.md#4-connect-an-ai-agent).
-- The `Settings` row shows the version of Caddis and unfolds the thread mode and the options `Start with Rhino`, `Echo output to the command line`
-  and `Cancel commands in scripts that wait for input`, and shows the versions of .NET, FSharp.Core and FSharp.Compiler.Service, and whether this is the latest Caddis.
+- The `Settings` row shows the version of Caddis and unfolds the thread mode and the options `Start with Rhino`, `Echo output to the command line`,
+  `Cancel commands in scripts that wait for input` and `Frame the drawing area while a run is in progress`, and shows the versions of .NET, FSharp.Core and FSharp.Compiler.Service, and whether this is the latest Caddis.
 - When a newer Caddis is on Yak, a blue notice says so: update it in Rhino's `PackageManager`.
   Once it is installed, the notice says that Rhino loads it when it restarts. Caddis checks Yak when Rhino starts.
 - Internal errors of Caddis show in an amber notice, with `Show` and `Clear`. Red is only for runs that failed.

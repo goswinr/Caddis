@@ -40,6 +40,8 @@ type CaddisSettings = {
     maxOutputChars: int
     /// Additional arguments for F# Interactive, e.g. "--define:DEBUG".
     extraFsiArgs: string[]
+    /// Show a frame around the drawing area and a badge on the taskbar button while a run is in progress, see RunIndicator.
+    showRunIndicator: bool
     }
 
 module CaddisSettings =
@@ -55,6 +57,7 @@ module CaddisSettings =
         cancelWaitingCommands = false
         maxOutputChars = 200_000
         extraFsiArgs = [||]
+        showRunIndicator = true
         }
 
     let toJson (s: CaddisSettings) : JsonObject =
@@ -66,6 +69,7 @@ module CaddisSettings =
             "cancelWaitingCommands", Json.ofBool s.cancelWaitingCommands
             "maxOutputChars", Json.ofInt s.maxOutputChars
             "extraFsiArgs", Json.ofStrings s.extraFsiArgs
+            "showRunIndicator", Json.ofBool s.showRunIndicator
         ]
 
     /// Missing or invalid values fall back to the given defaults.
@@ -78,6 +82,7 @@ module CaddisSettings =
             cancelWaitingCommands = Json.tryBool "cancelWaitingCommands" n |> Option.defaultValue d.cancelWaitingCommands
             maxOutputChars = Json.tryInt "maxOutputChars" n |> Option.filter (fun c -> c > 0) |> Option.defaultValue d.maxOutputChars
             extraFsiArgs = Json.tryStringArray "extraFsiArgs" n |> Option.defaultValue d.extraFsiArgs
+            showRunIndicator = Json.tryBool "showRunIndicator" n |> Option.defaultValue d.showRunIndicator
         }
 
 

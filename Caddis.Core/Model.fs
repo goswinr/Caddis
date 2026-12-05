@@ -321,6 +321,7 @@ type Run(id: string, kind: RunKind, mode: ThreadMode, code: string, scriptPath: 
     let mutable activeUiCallbacks = 0
     let mutable timeoutRequested = false
     let notes = ResizeArray<string>()
+    let mutable generation = 0L
 
     member _.Id = id
     member _.Kind = kind
@@ -350,6 +351,11 @@ type Run(id: string, kind: RunKind, mode: ThreadMode, code: string, scriptPath: 
     /// Set when the evaluation thread picks up the run. A run on the UI thread waits until the host app runs it,
     /// e.g. Revit only when no dialog or command is active.
     member val Started = false with get, set
+
+    /// Increases with each run that FsiHost accepts, see RunTransition. Set by FsiHost when the run becomes the current one.
+    member _.Generation
+        with get () = generation
+        and internal set (g: int64) = generation <- g
 
     member _.CancelRequested = cancellation.IsCancellationRequested
     member _.TimeoutRequested = timeoutRequested
@@ -586,6 +592,71 @@ module HostDialog =
         $"'{d.title}' (id {d.id}){text} Buttons: {buttons}."
 
 
+/// The phases of a run that FsiHost publishes, for the run indicator.
+[<RequireQualifiedAccess>]
+type RunPhase =
+    /// The run became the current one. It may wait to start, e.g. for Revit to run calls into its API.
+    | Accepted
+    /// The evaluation or host thread picked up the run, before it executes the work.
+    | Started
+    /// The run has its outcome.
+    | Completed
+
+/// A run reached a phase, see FsiHost.RunChanged. Immutable, so it can be handed to other threads.
+type RunTransition = {
+    /// Increases with each run that FsiHost accepts. Transitions of an older generation are out of date:
+    /// the slot of the current run is freed before the run completes, so the next run may start before its completion is published.
+    generation: int64
+    runId: string
+    kind: RunKind
+    mode: ThreadMode
+    phase: RunPhase
+    /// When the run reached the phase, UTC.
+    at: DateTime
+    }
+
+/// What the run indicator shows, see RunIndicatorState.
+[<RequireQualifiedAccess>]
+type IndicatorPhase =
+    /// No run, or 1.5 s after the last one ended.
+    | Hidden
+    /// The run is the current one but has not started after 500 ms, e.g. while a dialog is open in Revit.
+    | Waiting
+    /// The run has started.
+    | Running
+    /// The run completed, shown for 1.5 s so that short runs don't flash.
+    | Finished
+
+/// What the run indicator shows: the frame around the drawing area and its label, the taskbar button, and the panel's session row.
+type RunIndicatorState = {
+    phase: IndicatorPhase
+    /// The generation of the run, see RunTransition. 0 while hidden.
+    generation: int64
+    /// e.g. "r12", empty while hidden.
+    runId: string
+    kind: RunKind
+    mode: ThreadMode
+    /// The text of the frame's label and the panel's session row, e.g. "Caddis running r12 · 4 s". Empty while hidden.
+    label: string
+    }
+
+module RunIndicatorState =
+
+    let hidden = { phase = IndicatorPhase.Hidden; generation = 0L; runId = ""; kind = FSharpCode; mode = UiThread; label = "" }
+
+/// How an app shows that a run is in progress.
+type RunIndicatorSupport =
+    /// No indicator, e.g. HeadlessHost.
+    | NoIndicator
+    /// Caddis.Core draws the frame and sets the taskbar button, on Windows. Both functions are called on the frame's own thread,
+    /// so they may only use Win32 functions that send no messages, or return handles the host cached on its UI thread.
+    /// mainWindow owns the taskbar button. targets lists the windows to frame, the label goes on the first one.
+    | Win32Frame of mainWindow: (unit -> nativeint) * targets: (unit -> nativeint list)
+    /// The app draws the state itself, e.g. Rhino on Mac. The start of work on the UI thread is delivered inline on that thread,
+    /// before the work begins. Other updates can arrive on any thread.
+    | CustomIndicator of (RunIndicatorState -> unit)
+
+
 /// The texts of the caddis_command tool, for hosts that have commands.
 type CommandToolTexts = {
     description: string
@@ -642,6 +713,9 @@ type HostInfo = {
     /// True if the text is an object id of this host.
     isObjectId: string -> bool
     mcp: McpTexts
+    /// What the person in the app can do when a run waits to start, shown after "Caddis r12 waits for Revit: ",
+    /// e.g. "finish the command or close the dialog". None shows only "Caddis r12 waits for Revit".
+    waitingHint: string option
     }
 
 
@@ -708,3 +782,6 @@ type ICaddisHost =
     /// The task may complete after this call has returned, e.g. in AutoCAD, which runs commands only once the UI thread is idle again.
     /// A command that waits for input is cancelled after request.inputTimeout, or when run.CancelRequested is set.
     abstract RunCommands: run: Run * request: CommandRequest -> Task<RunOutcome>
+
+    /// How the app shows that a run is in progress: a frame around the drawing area and the taskbar button on Windows. Read once, when the server is created.
+    abstract RunIndicator: RunIndicatorSupport

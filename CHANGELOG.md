@@ -6,7 +6,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- While Caddis runs F# code, commands or an export in Rhino, Revit or AutoCAD on Windows, a dark yellow frame surrounds the drawing area, with a label such as `Caddis running r12 · 4 s` at the top. It is drawn by a thread of Caddis, so it stays live and keeps counting while a run blocks the app, and it moves with the window. It frames Revit's open views, also tiled ones, AutoCAD's drawing area, and Rhino's viewports, also floating ones. Viewport captures don't show it.
+- When a run waits to start, e.g. in Revit while a dialog is open, the label says so after half a second: `Caddis r12 waits for Revit: finish the command or close the dialog`. While Windows counts the app as not responding during a run on its UI thread, the label adds `Revit waits for it`.
+- The app's taskbar button shows a Caddis badge and a moving progress bar during a run, a full yellow bar while a run waits, so it can be seen also when the app is minimized or covered. A finished run stays shown for 1.5 s, so that short runs don't flash.
+- The panel's `F# session` row shows the same text on the same yellow while a run waits or runs. The setting `Frame the drawing area while a run is in progress` (`showRunIndicator`, on by default) turns the frame and the badge off.
+
 ### Changed
+- Rhino on Windows no longer redraws all viewports before each run to show its yellow border, which makes runs faster in heavy models. The frame replaces the border. Rhino on Mac keeps the border, now with the label of the run.
+- The time of a running run in the panel's list is on the same yellow as the frame.
 - In the panel's list of runs, the line of F# code is in a monospace font on a slightly gray background, so that runs of F# code (`r1`) stand out from commands (`c2`) and exports (`x3`), which stay plain text.
 
 ### Fixed

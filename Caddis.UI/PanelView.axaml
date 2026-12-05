@@ -123,8 +123,8 @@
     <Style Selector="Border.runCode.fsharp > TextBlock">
       <Setter Property="FontFamily" Value="Consolas, Menlo, Courier New" />
     </Style>
-    <!-- The duration of a run in the list, muted. While the run is in progress "running .." on yellow with dark text,
-         the same in light and dark themes and on the selected row. -->
+    <!-- The duration of a run in the list, muted. While the run is in progress "running .." on the yellow of the run indicator
+         with dark text, the same in light and dark themes and on the selected row. -->
     <Style Selector="Border.runTime">
       <Setter Property="Padding" Value="4,0" />
       <Setter Property="CornerRadius" Value="2" />
@@ -135,11 +135,23 @@
       <Setter Property="Opacity" Value="0.7" />
     </Style>
     <Style Selector="Border.runTime.running">
-      <Setter Property="Background" Value="#FFD43B" />
+      <Setter Property="Background" Value="{DynamicResource Caddis.RunIndicator}" />
     </Style>
     <Style Selector="Border.runTime.running > TextBlock">
       <Setter Property="Opacity" Value="1" />
-      <Setter Property="Foreground" Value="#1F1F1F" />
+      <Setter Property="Foreground" Value="{DynamicResource Caddis.RunIndicatorText}" />
+    </Style>
+    <!-- The session's state. While a run waits or runs, in the colors of the frame around the drawing area, in light and dark themes. -->
+    <Style Selector="Border.session">
+      <Setter Property="Padding" Value="4,1" />
+      <Setter Property="Margin" Value="-4,0,0,0" />
+      <Setter Property="CornerRadius" Value="2" />
+    </Style>
+    <Style Selector="Border.session.running">
+      <Setter Property="Background" Value="{DynamicResource Caddis.RunIndicator}" />
+    </Style>
+    <Style Selector="Border.session.running TextBlock">
+      <Setter Property="Foreground" Value="{DynamicResource Caddis.RunIndicatorText}" />
     </Style>
     <Style Selector="ae|TextArea">
       <Setter Property="SelectionBrush" Value="{DynamicResource Caddis.Selection}" />
@@ -209,10 +221,13 @@
           <Button x:Name="StartStop" Grid.Column="3" Content="Start" MinWidth="52" HorizontalAlignment="Right" Margin="6,0,0,0" />
 
           <TextBlock Grid.Row="1" Grid.Column="1" Classes="label" Text="F# session" />
-          <DockPanel Grid.Row="1" Grid.Column="2" VerticalAlignment="Center">
-            <Ellipse x:Name="FsiDot" Classes="dot" />
-            <TextBlock x:Name="FsiStatus" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-          </DockPanel>
+          <!-- While a run waits or runs: the text and the color of the frame around the drawing area, see PanelView.fs. -->
+          <Border x:Name="FsiRow" Grid.Row="1" Grid.Column="2" Classes="session" VerticalAlignment="Center">
+            <DockPanel>
+              <Ellipse x:Name="FsiDot" Classes="dot" />
+              <TextBlock x:Name="FsiStatus" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+            </DockPanel>
+          </Border>
           <!-- Cancel only while a run is in progress. -->
           <StackPanel Grid.Row="1" Grid.Column="3" Orientation="Horizontal" Spacing="4" HorizontalAlignment="Right" Margin="6,0,0,0">
             <Button x:Name="Cancel" Content="Cancel" IsVisible="False" />
@@ -297,6 +312,9 @@
               </CheckBox>
               <CheckBox x:Name="CancelWaiting">
                 <TextBlock Text="Cancel commands in scripts that wait for input" TextWrapping="Wrap" />
+              </CheckBox>
+              <CheckBox x:Name="ShowRunIndicator">
+                <TextBlock Text="Frame the drawing area while a run is in progress" TextWrapping="Wrap" />
               </CheckBox>
             </StackPanel>
             <TextBlock Grid.Row="2" Grid.Column="1" Classes="label top" Text="Version" Margin="0,8,8,0" />

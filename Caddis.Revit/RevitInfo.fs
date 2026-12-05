@@ -88,4 +88,5 @@ module RevitInfo =
         objectIdKind = "an element id (a number)"
         isObjectId = fun s -> fst (Int64.TryParse s)
         mcp = mcp
+        waitingHint = Some "finish the command or close the dialog"
     }

@@ -32,6 +32,7 @@ type CommandHost(runCommands: Run * CommandRequest -> Task<RunOutcome>) =
         member _.Dialogs() = inner.Dialogs()
         member _.PressDialogButton(d, b) = inner.PressDialogButton(d, b)
         member _.RunCommands(run, req) = runCommands (run, req)
+        member _.RunIndicator = NoIndicator
 
 /// A host whose commands finish before RunCommands returns, as in Rhino.
 let syncHost (runCommands: Run * CommandRequest -> RunOutcome) = CommandHost(fun x -> Task.FromResult(runCommands x))

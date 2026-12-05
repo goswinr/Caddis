@@ -169,8 +169,22 @@ type CaddisApplication() =
         EventHandler<Autodesk.Revit.UI.Events.ThemeChangedEventArgs>(fun _ _ ->
             PanelTheme.refresh ()
             Ribbon.refreshIcons ())
+    let mutable host: RevitHost option = None
+
     // Panel timers stop when hidden; idling also catches settings and mode changes made over HTTP.
-    let idling = EventHandler<Autodesk.Revit.UI.Events.IdlingEventArgs>(fun _ _ -> Ribbon.update ())
+    // It also finds the windows of the views again for the run indicator, e.g. after views were tiled.
+    let idling =
+        EventHandler<Autodesk.Revit.UI.Events.IdlingEventArgs>(fun sender _ ->
+            Ribbon.update ()
+            match host with
+            | Some h -> ApiContext.enter (sender :?> UIApplication) (fun () -> h.RefreshRunTargets false)
+            | None -> ())
+
+    let viewActivated =
+        EventHandler<Autodesk.Revit.UI.Events.ViewActivatedEventArgs>(fun sender _ ->
+            match host with
+            | Some h -> ApiContext.enter (sender :?> UIApplication) (fun () -> h.RefreshRunTargets true)
+            | None -> ())
 
     interface IExternalApplication with
 
@@ -181,15 +195,17 @@ type CaddisApplication() =
                 with e -> RevitLog.error $"Caddis: putting its assembly resolver first failed: {e.Message}"
                 ApiContext.init ()
                 RevitDialogs.mainWindow <- uiApp.MainWindowHandle
-                let host = RevitHost(uiApp.ControlledApplication)
+                let revitHost = RevitHost(uiApp.ControlledApplication)
+                host <- Some revitHost
                 // its own settings file and port, so that Caddis can run in Rhino and Revit at the same time
                 let store = SettingsStore(SettingsStore.DefaultFolder, "settings-revit.json", { CaddisSettings.defaults with port = 7820 })
-                let server = new CaddisServer(host, store)
+                let server = new CaddisServer(revitHost, store)
                 App.server <- Some server
                 Ribbon.create uiApp
                 App.stateChanged <- Ribbon.update
                 uiApp.ThemeChanged.AddHandler themeChanged
                 uiApp.Idling.AddHandler idling
+                uiApp.ViewActivated.AddHandler viewActivated
                 try uiApp.RegisterDockablePane(CaddisPanel.PaneId, "Caddis", CaddisPaneProvider())
                 with e -> RevitLog.error $"Caddis: registering the panel failed: {e.Message}"
                 if server.Service.Settings.autoStart then App.start true
@@ -204,6 +220,7 @@ type CaddisApplication() =
         member _.OnShutdown(uiApp: UIControlledApplication) : Result =
             uiApp.ThemeChanged.RemoveHandler themeChanged
             uiApp.Idling.RemoveHandler idling
+            uiApp.ViewActivated.RemoveHandler viewActivated
             App.shutdown ()
             ApiContext.shutdown ()
             Updates.installOnExit ()

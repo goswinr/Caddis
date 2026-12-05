@@ -37,6 +37,7 @@ So changes to `RhinoHost`, `RevitHost`, `AutoCADHost`, the panel's hosting or an
 - In Revit, a modal dialog blocks every run from starting. `GET /dialogs` lists it and `POST /dialog {"button": "..."}` presses one of its buttons. The same works for AutoCAD's modal dialogs, e.g. of a command run with `caddis_command`.
 - In AutoCAD, a command that waits for input rejects every run, and neither an Esc posted to its window nor a COM call from outside cancels it. Avoid queuing commands without all their inputs with `SendStringToExecute` while testing; a backslash in the string is a pause for input too. `caddis_command` cancels its own commands when they wait.
 - AutoCAD 2025 may hang when it exits, also without Caddis: one thread stays, and the process can't be killed for minutes. It still locks the build in `%LocalAppData%\Caddis.Dev`, so Start-Dev refuses to start; wait, or stage a build elsewhere. Killing AutoCAD instead loses the place of the panel.
+- Revit 2026.5 hung the same way on exit in a test, with the released Caddis too and without any run: one thread stays. `taskkill /F /T`, then `Stop-Process -Force` and the CIM method `Terminate` ended it.
 - In Git Bash, set `MSYS_NO_PATHCONV=1` before passing `/switch` arguments to Windows programs. Otherwise Git Bash rewrites them as paths.
 
 ## Architecture
@@ -79,6 +80,7 @@ Some code depends on internals or on what the apps do at runtime:
 - In AutoCAD, keys typed in the panel go to AutoCAD's command line unless `KeyboardFilter` in `Caddis.AutoCAD/AvaloniaHost.fs` gives them to Avalonia first, in AutoCAD's `PreTranslateMessage`.
 - The AutoCAD installer is a second Velopack package in the same GitHub release as Revit's, in the channel `autocad`, uploaded with `--merge` by release-revit-autocad.yml. In the default channel its list of releases would replace Revit's, and Revit's updates would break.
 - The HTTP accept loop is a `backgroundTask`, not a `task`. `Start` runs on the app's UI thread, and a `task` would continue there, so it couldn't accept requests while a run blocks that thread.
+- The thread of the run indicator, `Caddis.Core/Indicator/RunFrame.fs`, never sends messages to the app's windows, e.g. `SendMessage`, `GetWindowText` or `SetWindowPos` on them: the app's UI thread may be blocked by a run, and it would block the frame. It only reads them with functions that send none, and moves its own windows. Hosts give it window handles they cached on their UI thread. See section 7.13 of Architecture.md.
 - During a run, output capture redirects `Console.Out` for the whole process. That is why both test projects set `DisableTestParallelization`.
 
 ## Agent skills of NuGet packages

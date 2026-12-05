@@ -176,6 +176,23 @@ type FsiHost(host: ICaddisHost, getSettings: unit -> CaddisSettings, runs: RunRe
     let mutable initTask: Task = Task.CompletedTask
     let mutable current: Run option = None
 
+    /// The generation of the latest accepted run, see RunTransition. Changed under the lock that makes a run the current one.
+    let mutable generation = 0L
+
+    let runChanged = Event<RunTransition>()
+
+    /// Publishes that a run reached a phase, on the calling thread. Never under the state lock, and never raises.
+    let publish (run: Run) (phase: RunPhase) =
+        let t = { generation = run.Generation; runId = run.Id; kind = run.Kind; mode = run.Mode; phase = phase; at = DateTime.UtcNow }
+        try runChanged.Trigger t
+        with e -> host.LogError $"Caddis: showing that run '{run.Id}' is {phase} failed: {e.Message}"
+
+    /// Makes the run the current one. Call under the state lock.
+    let makeCurrent (run: Run) =
+        generation <- generation + 1L
+        run.Generation <- generation
+        current <- Some run
+
     /// True if a run's thread was abandoned. It might still use the session, so the session is not disposed on reset.
     let mutable abandoned = false
 
@@ -433,6 +450,7 @@ type FsiHost(host: ICaddisHost, getSettings: unit -> CaddisSettings, runs: RunRe
             | e -> { RunOutcome.ofStatus RuntimeError with exn = Some(ExceptionInfo.ofExn run.ScriptPath e) } |> withDiags
 
     /// Ends a run: frees the session for the next run and sets the outcome.
+    /// Publishes the completion only once, not for a thread that was abandoned and finishes late.
     let finishRun (run: Run) (outcome: RunOutcome) =
         lock sync (fun () ->
             match current with
@@ -440,7 +458,7 @@ type FsiHost(host: ICaddisHost, getSettings: unit -> CaddisSettings, runs: RunRe
                 current <- None
                 if state = Evaluating then state <- Ready
             | _ -> ())
-        run.Complete outcome |> ignore
+        if run.Complete outcome then publish run RunPhase.Completed
 
     /// Cancelling a pending OnUi call wakes the script and leaves a no-op in the host's queue.
     /// Once the callback has started, its completion still belongs to the original run.
@@ -478,6 +496,8 @@ type FsiHost(host: ICaddisHost, getSettings: unit -> CaddisSettings, runs: RunRe
     /// Called on the evaluation thread: the UI thread or the background worker.
     let evaluateOnThisThread (s: FsiEvaluationSession) (run: Run) : unit =
         run.Started <- true
+        // inline, so that an indicator that the UI thread draws, e.g. in Rhino on Mac, is drawn before the run blocks it
+        publish run RunPhase.Started
         let evaluate () =
             match (try host.CannotRunReason() with e -> Some e.Message) with
             | Some reason -> RunOutcome.withMessage Rejected reason
@@ -548,6 +568,12 @@ type FsiHost(host: ICaddisHost, getSettings: unit -> CaddisSettings, runs: RunRe
     /// The run in progress, if any.
     member _.Current = current
 
+    /// Raised when a run is accepted, started and completed, on the thread where that happens: a start of a run on the UI thread
+    /// on the UI thread, before the work begins. Completed is raised once per run, also when it was abandoned.
+    /// Transitions of different runs may arrive out of order, see RunTransition.generation.
+    [<CLIEvent>]
+    member _.RunChanged = runChanged.Publish
+
     member _.Runs = runs
 
     /// Starts creating the session in the background, if there is none yet.
@@ -583,11 +609,12 @@ type FsiHost(host: ICaddisHost, getSettings: unit -> CaddisSettings, runs: RunRe
                         if settings.cancelWaitingCommands then
                             run.InputTimeout <- Some(TimeSpan.FromMilliseconds(float CaddisSettings.inputTimeoutMs))
                         runs.Add run
-                        current <- Some run
+                        makeCurrent run
                         state <- Evaluating
                         s, worker, mode, run
                     | Failed msg, _ -> failwith $"F# Interactive could not be started: {msg}"
                     | st, _ -> failwith $"F# Interactive is not ready, its state is '{FsiState.toString st}'.")
+            publish run RunPhase.Accepted
 
             let work () = evaluateOnThisThread s run
             let dispatched =
@@ -630,8 +657,9 @@ type FsiHost(host: ICaddisHost, getSettings: unit -> CaddisSettings, runs: RunRe
                 let id = runs.NextId idPrefix
                 let run = Run(id, kind, UiThread, code, "", runs.CreateFolder id, (getSettings ()).maxOutputChars, true)
                 runs.Add run
-                current <- Some run
+                makeCurrent run
                 run)
+        publish run RunPhase.Accepted
         let finishWith (t: Task<RunOutcome>) =
             let outcome =
                 match t.Status with
@@ -642,6 +670,7 @@ type FsiHost(host: ICaddisHost, getSettings: unit -> CaddisSettings, runs: RunRe
             finishRun run outcome
         let onUi () =
             run.Started <- true
+            publish run RunPhase.Started
             let outcome =
                 match (try host.CannotRunReason() with e -> Some e.Message) with
                 | Some reason -> Task.FromResult(RunOutcome.withMessage Rejected reason)
@@ -755,7 +784,7 @@ type FsiHost(host: ICaddisHost, getSettings: unit -> CaddisSettings, runs: RunRe
             endCapture run
             let msg =
                 "The run did not stop after it was cancelled. Its thread was abandoned and the F# session was reset, values defined in earlier runs are lost."
-            run.Complete { cancelledOutcome run with message = Some msg } |> ignore
+            if run.Complete { cancelledOutcome run with message = Some msg } then publish run RunPhase.Completed
             host.Log("Caddis: " + msg)
             startSession () |> ignore
 

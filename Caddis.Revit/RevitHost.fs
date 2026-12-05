@@ -441,6 +441,44 @@ type RevitHost(app: ControlledApplication) =
                 view.ConvertTemporaryHideIsolateToPermanent()
             withTemporaryChanges doc "export" isolate write
 
+    // --- the run indicator: the frame around the views that show, see RunIndicatorSupport ---
+
+    /// The windows of the views to frame, the active view first. Found in API context, used by the frame's thread.
+    let mutable frameTargets: nativeint list = []
+    let mutable lastTargetRefresh = DateTime.MinValue
+
+    /// The windows of the open views of the active document that show on the screen, the active view first.
+    /// Revit's API gives the rectangles of the views, not their windows, so the windows are found by their rectangles:
+    /// the visible descendant of Revit's main window with the same rectangle, in the coordinates of Revit's UI thread. Only in API context.
+    let findTargets () : nativeint list =
+        match ApiContext.uiApplication () with
+        | null -> []
+        | uiApp ->
+            match uiApp.ActiveUIDocument with
+            | null -> []
+            | _ when RevitDialogs.mainWindow = 0n -> []
+            | uidoc ->
+                let activeId = match uidoc.ActiveView with null -> ElementId.InvalidElementId | v -> v.Id
+                let views = uidoc.GetOpenUIViews() |> List.ofSeq |> List.sortBy (fun uv -> if uv.ViewId = activeId then 0 else 1)
+                let windows =
+                    NativeWindows.descendants RevitDialogs.mainWindow
+                    |> List.filter NativeWindows.isVisible
+                    |> List.choose (fun h -> NativeWindows.rect h |> Option.map (fun r -> h, r))
+                [
+                    for uv in views do
+                        let r = uv.GetWindowRectangle()
+                        // parents come first, so this is the outermost window of the view
+                        match windows |> List.tryFind (fun (_, wr) -> wr = (r.Left, r.Top, r.Right, r.Bottom)) with
+                        | Some(h, _) -> h
+                        | None -> ()
+                ]
+                |> List.distinct
+
+    /// Finds the windows of the views again. Only in API context.
+    let refreshTargets () =
+        lastTargetRefresh <- DateTime.UtcNow
+        try frameTargets <- findTargets () with _ -> ()
+
     // --- undo ---
 
     let undo (run: Run) : Result<string, string> =
@@ -489,6 +527,7 @@ type RevitHost(app: ControlledApplication) =
                 None
 
         member _.BeforeRun(run: Run) =
+            if ApiContext.isActive () then refreshTargets ()
             runActive <- true
             runId <- run.Id
             commits <- 0
@@ -613,3 +652,10 @@ type RevitHost(app: ControlledApplication) =
         member _.PressDialogButton(dialogId, button) = RevitDialogs.press (dialogId, button)
 
         member _.RunCommands(_, _) = failwith "Revit has no commands to run."
+
+        member _.RunIndicator = Win32Frame((fun () -> RevitDialogs.mainWindow), (fun () -> frameTargets))
+
+    /// Finds the windows of the views to frame while a run is in progress, at most once a second unless forced,
+    /// e.g. from Revit's Idling and ViewActivated events. Only in API context.
+    member _.RefreshRunTargets(force: bool) =
+        if force || DateTime.UtcNow - lastTargetRefresh > TimeSpan.FromSeconds 1.0 then refreshTargets ()

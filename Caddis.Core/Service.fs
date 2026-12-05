@@ -40,6 +40,12 @@ type CaddisService(host: ICaddisHost, store: SettingsStore, runs: RunRegistry) =
 
     let api = ApiDocs(host)
 
+    /// The frame and the taskbar badge while a run is in progress, and the panel's state of it.
+    let indicator =
+        new RunIndicator(host.Info.appName, host.Info.waitingHint, host.RunIndicator, (fun () -> settings.showRunIndicator), host.LogError)
+
+    do fsi.RunChanged.Add indicator.Apply
+
     /// Raises a BusyException if a run is in progress, or only if it runs on the UI thread.
     let failIfBusy (onlyUiThread: bool) =
         match fsi.Current with
@@ -80,10 +86,15 @@ type CaddisService(host: ICaddisHost, store: SettingsStore, runs: RunRegistry) =
     member _.Version = version
     member _.Settings = settings
 
+    /// Shows that a run is in progress, see RunIndicator.
+    member _.Indicator = indicator
+
     /// Changes and saves the settings.
     member _.UpdateSettings(f: CaddisSettings -> CaddisSettings) =
+        let before = settings
         settings <- f settings
         store.Save settings
+        if settings.showRunIndicator <> before.showRunIndicator then indicator.Refresh()
 
     /// Starts a run and returns it once it has been handed to the evaluation thread.
     member _.StartEval(args: EvalArgs) : Task<Run> =

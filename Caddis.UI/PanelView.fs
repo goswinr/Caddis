@@ -148,6 +148,7 @@ type PanelView(host: PanelHost) as this =
     let copiedNote: TextBlock = find "CopiedNote"
     let serverStopped: TextBlock = find "ServerStopped"
     let startStop: Button = find "StartStop"
+    let fsiRow: Border = find "FsiRow"
     let fsiDot: Shapes.Ellipse = find "FsiDot"
     let fsiStatus: TextBlock = find "FsiStatus"
     let cancel: Button = find "Cancel"
@@ -172,6 +173,7 @@ type PanelView(host: PanelHost) as this =
     let autoStart: CheckBox = find "AutoStart"
     let echo: CheckBox = find "Echo"
     let cancelWaiting: CheckBox = find "CancelWaiting"
+    let showRunIndicator: CheckBox = find "ShowRunIndicator"
     let version: TextBlock = find "Version"
     let runtimeInfo: TextBlock = find "RuntimeInfo"
     let gitHub: Button = find "GitHub"
@@ -217,6 +219,15 @@ type PanelView(host: PanelHost) as this =
     /// While attached: the subscription to changes of the host's theme.
     let mutable themeChanges: IDisposable option = None
 
+    /// While attached: the subscription to the run indicator of the server, and the server.
+    let mutable indicatorChanges: (CaddisServer * IDisposable) option = None
+
+    /// True while a refresh for a change of the run indicator is posted, so that changes coalesce.
+    let mutable indicatorRefreshPosted = false
+
+    /// True while the view is in a window, between OnAttachedToVisualTree and OnDetachedFromVisualTree.
+    let mutable attached = false
+
     /// The agent whose button is at work, with the way to cancel it while a switch waits for the other app.
     /// Only one at a time: the agents may be set up for the same port.
     let mutable agentWork: (McpAgent * CancellationTokenSource option) option = None
@@ -231,6 +242,10 @@ type PanelView(host: PanelHost) as this =
         let palette = host.Palette ()
         for key, color in palette.Colors do
             this.Resources["Caddis." + key] <- SolidColorBrush(color)
+        // the same colors as the frame around the drawing area, in both themes
+        let brushOf (r: byte, g: byte, b: byte) = SolidColorBrush(Color.FromRgb(r, g, b))
+        this.Resources["Caddis.RunIndicator"] <- brushOf RunIndicatorColors.frame
+        this.Resources["Caddis.RunIndicatorText"] <- brushOf RunIndicatorColors.text
         scope.RequestedThemeVariant <- if palette.IsDark then ThemeVariant.Dark else ThemeVariant.Light
         codeView.SyntaxHighlighting <- Highlighting.fsharp palette.IsDark
         output.SyntaxHighlighting <- Highlighting.output palette.IsDark
@@ -531,14 +546,23 @@ type PanelView(host: PanelHost) as this =
         startStop.Content <- if s.IsRunning then "Stop" else "Start"
         ToolTip.SetTip(startStop, (if s.IsRunning then stopTip else startTip))
 
-    /// The session's dot and state, e.g. "Ready · background thread" or "Running r5 · 1.2 s", and Cancel while a run is in progress.
+    /// The session's dot and state, e.g. "Ready · background thread", and Cancel while a run is in progress.
+    /// While a run waits or runs, the label of the frame around the drawing area on its color, e.g. "Caddis running r5 · 4 s".
+    /// In UI-thread mode the panel can't repaint during a run, so it usually shows the run once it has ended: the frame and the taskbar show it.
     let refreshSession (svc: CaddisService) =
         let thread =
             match svc.Fsi.Mode with
             | UiThread -> "UI thread"
             | Background -> "background thread"
+        let indicator = svc.Indicator.State
+        let shown = indicator.phase = IndicatorPhase.Waiting || indicator.phase = IndicatorPhase.Running
+        fsiRow.Classes.Set("running", shown)
         match svc.Fsi.Current with
+        | _ when shown ->
+            setDot fsiDot "run"
+            fsiStatus.Text <- indicator.label
         | Some r ->
+            // e.g. with the run indicator turned off
             setDot fsiDot "run"
             fsiStatus.Text <- $"Running {r.Id} · {RunDetails.duration r.Duration}"
         | None ->
@@ -592,6 +616,7 @@ type PanelView(host: PanelHost) as this =
                 autoStart.IsChecked <- Nullable svc.Settings.autoStart
                 echo.IsChecked <- Nullable svc.Settings.echoOutput
                 cancelWaiting.IsChecked <- Nullable svc.Settings.cancelWaitingCommands
+                showRunIndicator.IsChecked <- Nullable svc.Settings.showRunIndicator
                 runtimeInfo.Text <- svc.RuntimeInfo
                 refreshRuns s
                 updateRunAgain ()
@@ -746,6 +771,14 @@ type PanelView(host: PanelHost) as this =
             ]
         )
         ToolTip.SetTip(
+            showRunIndicator,
+            tip [
+                $"While Caddis runs code, commands or an export in {host.Name}, a dark yellow frame with a label"
+                "surrounds the drawing area, and a Caddis badge shows on the taskbar button."
+                "They stay live while a run blocks the UI thread, and when the window is covered."
+            ]
+        )
+        ToolTip.SetTip(
             formatCheck,
             tip [
                 "Show the code formatted with Fantomas."
@@ -801,6 +834,11 @@ type PanelView(host: PanelHost) as this =
         autoStart.Click.Add(fun _ -> host.SetAutoStart (autoStart.IsChecked.GetValueOrDefault()))
         echo.Click.Add(fun _ -> host.SetEcho |> Option.iter (fun set -> set (echo.IsChecked.GetValueOrDefault())))
         cancelWaiting.Click.Add(fun _ -> host.SetCancelWaitingCommands |> Option.iter (fun set -> set (cancelWaiting.IsChecked.GetValueOrDefault())))
+        showRunIndicator.Click.Add(fun _ ->
+            host.Server ()
+            |> Option.iter (fun s ->
+                let on = showRunIndicator.IsChecked.GetValueOrDefault()
+                s.Service.UpdateSettings(fun x -> { x with showRunIndicator = on })))
         cancel.Click.Add(fun _ -> host.Cancel (); refresh ())
         reset.Click.Add(fun _ -> host.Reset (); refresh ())
         errorsToggle.Click.Add(fun _ -> refreshErrors ())
@@ -851,9 +889,26 @@ type PanelView(host: PanelHost) as this =
                 export "Export all successful runs" $"Caddis-runs-{today}.fsx" text (fun path ->
                     $"Caddis: saved the code of {ScriptExport.count all.Length} to '{path}'."))
 
+    /// Refreshes the panel when the run indicator changes, e.g. when a run starts, on the UI thread. Changes from other threads coalesce.
+    member private this.WatchIndicator() =
+        match host.Server (), indicatorChanges with
+        | Some s, Some(watched, _) when obj.ReferenceEquals(s, watched) -> ()
+        | Some s, _ ->
+            indicatorChanges |> Option.iter (fun (_, d) -> d.Dispose())
+            let subscription =
+                s.Service.Indicator.Changed.Subscribe(fun () ->
+                    if not indicatorRefreshPosted then
+                        indicatorRefreshPosted <- true
+                        Dispatcher.UIThread.Post(fun () ->
+                            indicatorRefreshPosted <- false
+                            refresh ()))
+            indicatorChanges <- Some(s, subscription)
+        | None, _ -> ()
+
     /// Updates the panel from the server's state. Called every second while the panel is shown.
-    member _.Refresh() =
+    member this.Refresh() =
         checkDispatcher ()
+        if attached then this.WatchIndicator()
         refresh ()
 
     override _.OnAttachedToVisualTree(e) =
@@ -861,8 +916,13 @@ type PanelView(host: PanelHost) as this =
         applyTheme ()
         if themeChanges.IsNone then
             themeChanges <- Some(host.SubscribeTheme (fun () -> Dispatcher.UIThread.Post applyTheme))
+        attached <- true
+        this.WatchIndicator()
 
     override _.OnDetachedFromVisualTree(e) =
+        attached <- false
         themeChanges |> Option.iter _.Dispose()
         themeChanges <- None
+        indicatorChanges |> Option.iter (fun (_, d) -> d.Dispose())
+        indicatorChanges <- None
         base.OnDetachedFromVisualTree e

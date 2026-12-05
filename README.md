@@ -170,6 +170,7 @@ Caddis doesn't turn every method of the app's API into an MCP tool. It gives the
 4. `caddis_capture_viewport` captures a view as an image, so that the agent sees what its code did.
 
 Every run is one undo step in the app, so you can undo what the agent did.
+While a run is in progress, a dark yellow frame with a label such as `Caddis running r12 · 4 s` surrounds the drawing area, and the app's taskbar button shows a Caddis badge, so you see when the agent is working in the app.
 
 <details>
 <summary>Everything Caddis does</summary>
@@ -183,6 +184,9 @@ Every run is one undo step in the app, so you can undo what the agent did.
 - Wraps every run in one undo step, captures viewports as PNG, and exports to the file formats of the app.
 - Looks up the signatures and docs of the loaded APIs, e.g. RhinoCommon, the Revit API or the AutoCAD .NET API, so agents don't have to guess API names and overloads.
 - Shows the server state, the recent runs, and the output and code of the selected run in a panel docked in the app, in the app's light or dark theme.
+- Frames the drawing area in dark yellow while a run waits or runs, with a label that counts its time, also while a run blocks the app, and shows a badge and progress on the app's taskbar button.
+  A run that waits, e.g. in Revit while a dialog is open, says so and what to do. On Mac, Rhino draws a border with the label in its viewports instead.
+  The setting `Frame the drawing area while a run is in progress` in the panel turns this off.
 - In Rhino and AutoCAD it runs commands like typed at the command line. In Revit and AutoCAD it lists blocking dialogs and presses their buttons.
 
 </details>

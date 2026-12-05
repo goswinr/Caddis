@@ -112,4 +112,5 @@ module AutoCADInfo =
         objectIdKind = "a handle (a hexadecimal number, e.g. '2A3F')"
         isObjectId = isHandle
         mcp = mcp
+        waitingHint = None
     }

@@ -306,6 +306,72 @@ type RhinoHost() =
         | null -> failwith "There is no active Rhino document."
         | doc -> doc
 
+    /// Redraws the views of all open documents. Call on the UI thread.
+    let redrawAll () =
+        for doc in RhinoDoc.OpenDocuments() do
+            doc.Views.Redraw()
+
+    // --- the run indicator: on Windows the frame of Caddis.Core, on Mac the border of RunBorder ---
+
+    let isMac = Runtime.InteropServices.RuntimeInformation.IsOSPlatform Runtime.InteropServices.OSPlatform.OSX
+
+    /// Rhino's main window, for the taskbar button, and the windows to frame. Read on the UI thread, used by the frame's thread.
+    let mutable mainWindow = 0n
+    let mutable frameTargets: nativeint list = []
+
+    /// The window that holds the docked viewports, with the label, then each floating viewport.
+    /// Docked viewports are in Rhino's MDI client window, floating ones in windows of their own.
+    let findTargets () : nativeint list =
+        let views = [ for doc in RhinoDoc.OpenDocuments() do yield! doc.Views.GetViewList ViewTypeFilter.All ]
+        let docked, floating = views |> List.partition (fun v -> not v.Floating)
+        let rec mdiClient (h: nativeint) =
+            if h = 0n then None
+            elif NativeWindows.className h = "MDIClient" then Some h
+            else mdiClient (NativeWindows.parent h)
+        let container =
+            docked
+            |> List.tryPick (fun v -> mdiClient v.Handle)
+            |> Option.orElse (docked |> List.tryHead |> Option.map _.Handle)
+        [
+            yield! Option.toList container
+            for v in floating do v.Handle
+        ]
+
+    let mutable lastTargetRefresh = DateTime.MinValue
+
+    /// Reads the windows again. Call on the UI thread.
+    let refreshTargets () =
+        if not isMac then
+            lastTargetRefresh <- DateTime.UtcNow
+            try
+                mainWindow <- RhinoApp.MainWindowHandle()
+                frameTargets <- findTargets ()
+            with _ -> ()
+
+    do
+        if not isMac then
+            RhinoView.Create.Add(fun _ -> refreshTargets ())
+            RhinoView.Destroy.Add(fun _ -> refreshTargets ())
+            RhinoView.SetActive.Add(fun _ -> refreshTargets ())
+            RhinoDoc.EndOpenDocument.Add(fun _ -> refreshTargets ())
+            RhinoDoc.CloseDocument.Add(fun _ -> refreshTargets ())
+            // e.g. after a viewport was floated or docked, which raises no event
+            RhinoApp.Idle.Add(fun _ -> if DateTime.UtcNow - lastTargetRefresh > TimeSpan.FromSeconds 1.0 then refreshTargets ())
+
+    /// The stamp of the latest state given to the border on Mac, and of the one it shows.
+    let mutable indicatorStamp = 0L
+    let mutable shownStamp = 0L
+
+    /// On Mac: the conduit of RunBorder. A start on the UI thread arrives inline and is drawn before the run blocks it.
+    /// Updates from other threads go to the UI thread, where a later state wins over an earlier one that arrives late.
+    let showOnMac (state: RunIndicatorState) =
+        let stamp = Interlocked.Increment(&indicatorStamp)
+        let show () =
+            if stamp > shownStamp then
+                shownStamp <- stamp
+                RunBorder.show state
+        if RhinoApp.InvokeRequired then RhinoApp.InvokeOnUiThread(Action show) else show ()
+
     let captureView (viewName: string, width: int, height: int, displayMode: string, path: string) =
         let doc = activeDoc ()
         let view =
@@ -351,7 +417,6 @@ type RhinoHost() =
         let selectOnly (ids: Guid seq) =
             doc.Objects.UnselectAll() |> ignore
             ids |> Seq.filter (fun id -> doc.Objects.Select(id, true, true)) |> Seq.length
-        RunBorder.show true
         let ok =
             try
                 let count =
@@ -375,7 +440,7 @@ type RhinoHost() =
                 doc.Objects.UnselectAll() |> ignore
                 for id in previous do
                     doc.Objects.Select(id, true, true) |> ignore
-                RunBorder.show false
+                doc.Views.Redraw()
         if not ok || not (File.Exists path) then failwith $"Rhino could not export to '{ext}'."
         // for an extension without exporter Rhino writes a 3dm file
         if not is3dm && isRhinoFile path then
@@ -521,7 +586,6 @@ type RhinoHost() =
             if notSelected.Length > 0 then failwith $"Objects that can't be selected, e.g. because they are hidden or locked: {idList notSelected}"
         let selectedBefore = selection ()
 
-        RunBorder.show true
         beginCapture ()
         commandUndoRecords.Clear()
         touchedObjects.Clear()
@@ -552,7 +616,7 @@ type RhinoHost() =
             stopWatching ()
             commandRunActive <- false
             endCapture ()
-            RunBorder.show false // redraws the views
+            redrawAll ()
 
         let exists (id: Guid) = not (isNull (doc.Objects.FindId id))
         let pick (wasAdded: bool) (stillExists: bool) =
@@ -610,8 +674,7 @@ type RhinoHost() =
                 resetWaiting ()
                 match run.InputTimeout, RhinoDoc.ActiveDoc with
                 | Some _, doc when not (isNull doc) -> stopWatchingScript <- startWatching run run.InputTimeout doc.RuntimeSerialNumber
-                | _ -> ()
-                RunBorder.show true)
+                | _ -> ())
 
         member _.AfterRun(run: Run, _status: RunStatus) =
             flushEcho true
@@ -634,7 +697,7 @@ type RhinoHost() =
                 match RhinoDoc.ActiveDoc with
                 | null -> ()
                 | doc -> doc.Views.RedrawEnabled <- true // a script might have disabled redraw, e.g. for speed
-                RunBorder.show false) // redraws the views
+                redrawAll ())
             Ok ()
 
         member _.Echo(_, text) =
@@ -686,3 +749,10 @@ type RhinoHost() =
         member _.PressDialogButton(_, _) = Error "Caddis can't press buttons of dialogs in Rhino."
 
         member _.RunCommands(run, request) = Task.FromResult(runCommands run request)
+
+        member _.RunIndicator =
+            if isMac then CustomIndicator showOnMac
+            else
+                // Rhino may not have its main window yet when it loads Caddis
+                RhinoApp.InvokeOnUiThread(Action refreshTargets)
+                Win32Frame((fun () -> mainWindow), (fun () -> frameTargets))

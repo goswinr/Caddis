@@ -4,7 +4,7 @@ Generates the logo assets used by this repository from logo.png.
 
 .DESCRIPTION
 Checks that ImageMagick is installed through Winget (and installs it when absent),
-then creates a 128px and a 512px PNG, a multi-resolution favicon, and a centered repository card.
+then creates a 128px and a 512px PNG, a multi-resolution favicon, the badge of the taskbar button, and a centered repository card.
 ImageMagick replaces existing output files.
 #>
 
@@ -88,6 +88,7 @@ if (-not (Test-Path -LiteralPath $logoPath -PathType Leaf)) {
 $logo128Path = Join-Path $scriptDirectory 'logo128.png'
 $logo512Path = Join-Path $scriptDirectory 'logo512.png'
 $faviconPath = Join-Path $scriptDirectory 'favicon.ico'
+$badgePath = Join-Path $scriptDirectory 'badge.ico'
 $repoCardPath = Join-Path $scriptDirectory 'repoCard.png'
 
 Write-Host 'Processing logo.png...'
@@ -103,6 +104,11 @@ Invoke-Magick -Arguments @($logoPath, '-resize', '512x512', $logo512Path)
 # Create an ICO containing 256, 64, 48, 32, and 16 pixel variants.
 Write-Host 'Generating favicon.ico...'
 Invoke-Magick -Arguments @($logoPath, '-define', 'icon:auto-resize=256,64,48,32,16', $faviconPath)
+
+# Create the badge on the taskbar button while Caddis runs code, see Caddis.Core/Indicator/Taskbar.fs.
+# Windows shows it as a small icon: 16 pixels at 100 % scaling, 20 at 125 %, 24 at 150 % and 32 at 200 %.
+Write-Host 'Generating badge.ico...'
+Invoke-Magick -Arguments @($logoPath, '-define', 'icon:auto-resize=32,24,20,16', $badgePath)
 
 # Create a transparent 1280 by 640 repository card with a centered 640px logo.
 Write-Host 'Generating repoCard.png...'

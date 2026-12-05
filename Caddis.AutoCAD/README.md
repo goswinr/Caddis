@@ -101,6 +101,9 @@ Caddis writes its messages to the command line and to `%AppData%\Caddis\autocad.
 - **Background mode.** Every call of the AutoCAD API must be inside `Caddis.Script.OnUi(fun () -> ...)`. Caddis locks the drawing for each call,
   so each call that changes something is its own undo step. `caddis_undo` works only for a run with exactly one of them.
 - **Redraw.** The views are redrawn after each run.
+- **Frame.** While Caddis runs F# code, commands or an export, a dark yellow frame surrounds the drawing area, without the file tabs and the layout tabs,
+  with a label such as `Caddis running r12 · 4 s`. It is drawn by Caddis' own windows, so it keeps counting while a run blocks AutoCAD; once Windows counts AutoCAD as not responding the label adds `AutoCAD waits for it`.
+  AutoCAD's taskbar button shows a Caddis badge during the run. Captures don't include the frame. The panel's settings turn it off.
 - **Command line.** The result of a run has what it wrote to AutoCAD's command line, e.g. with `Editor.WriteMessage`, read from AutoCAD's history as for `caddis_command`.
   It leaves out what Caddis wrote there itself, its echo of the output with `echoOutput` on, and AutoCAD's prompt.
   AutoCAD's messages start with a line break, so a run's last message is still the current line when it ends, which isn't in the history: then Caddis ends that line.

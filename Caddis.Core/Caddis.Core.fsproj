@@ -37,6 +37,11 @@
     <EmbeddedResource Include="../Docs/img/logo512.png" Link="ClaudeDesktop/icon.png" LogicalName="Caddis.Core.ClaudeDesktop.icon.png" />
   </ItemGroup>
 
+  <!-- The badge on the taskbar button while a run is in progress, see Indicator/Taskbar.fs. Made by Docs/img/makeAllSizes.ps1 -->
+  <ItemGroup>
+    <EmbeddedResource Include="../Docs/img/badge.ico" Link="Indicator/badge.ico" LogicalName="Caddis.Core.Indicator.badge.ico" />
+  </ItemGroup>
+
   <ItemGroup>
     <Compile Include="Compat.fs" />
     <Compile Include="ReleaseVersion.fs" />
@@ -51,6 +56,11 @@
     <Compile Include="AgentSkills.fs" />
     <Compile Include="Worker.fs" />
     <Compile Include="FsiHost.fs" />
+    <Compile Include="Indicator/RunIndicatorModel.fs" />
+    <Compile Include="Indicator/Win32.fs" />
+    <Compile Include="Indicator/Taskbar.fs" />
+    <Compile Include="Indicator/RunFrame.fs" />
+    <Compile Include="Indicator/RunIndicator.fs" />
     <Compile Include="Service.fs" />
     <Compile Include="DesktopExtension.fs" />
     <Compile Include="McpAgents.fs" />

@@ -69,6 +69,7 @@ type OtherAppHost() =
             pressed.Add(d, b)
             Ok $"Pressed '{b}'."
         member _.RunCommands(_, _) = failwith "OtherApp has no commands."
+        member _.RunIndicator = NoIndicator
 
 let host = OtherAppHost()
 
