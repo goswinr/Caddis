@@ -6,6 +6,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.10] - 2026-12-05
+
 ### Added
 - While Caddis runs F# code, commands or an export in Rhino, Revit or AutoCAD on Windows, a dark yellow frame surrounds the drawing area, with a label such as `Caddis running r12 · 4 s` at the top. It is drawn by a thread of Caddis, so it stays live and keeps counting while a run blocks the app, and it moves with the window. It frames Revit's open views, also tiled ones, AutoCAD's drawing area, and Rhino's viewports, also floating ones. Viewport captures don't show it.
 - When a run waits to start, e.g. in Revit while a dialog is open, the label says so after half a second: `Caddis r12 waits for Revit: finish the command or close the dialog`. While Windows counts the app as not responding during a run on its UI thread, the label adds `Revit waits for it`.
