@@ -6,6 +6,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- The panel's buttons line up at any width of the panel: `Stop`, `Reset` and `Set up…` have one width in a column at the right, and so do `Export all`, `Run again` and `Export`, with `Export` right below `Export all`. While a run is in progress, `Cancel` takes the place of `Reset` instead of pushing it aside.
+- Each button in the panel has an icon before its text, e.g. a square on `Stop` and an arrow into a tray on `Export`.
+- Setting up Claude Code, Codex and Claude Desktop moved to the top of the panel's settings, where each agent has a row with its state in words, e.g. `in another Rhino`, and `Set up` or `Switch here`. The panel's `Agents` row lists the agents that are set up and how long ago their latest request came; while none is set up for this app, its `Set up…` unfolds the settings.
+- The panel shows the server's address without `http://`, e.g. `127.0.0.1:7810`, so the port stays visible in narrow panels. A click still copies the whole URL.
+
 ### Fixed
 - On .NET Framework, in Rhino 8 started on .NET Framework and in Revit 2024, a background run that was cancelled or timed out could, rarely, end as a runtime error, stay `running` for good, or keep every later run from starting until the app restarted. Caddis stops such a run by aborting its thread, and the abort could arrive after the run's code had already returned. The run's thread now waits for that abort where Caddis handles it.
 

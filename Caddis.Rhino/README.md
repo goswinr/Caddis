@@ -69,20 +69,24 @@ It follows Rhino's light, dark or custom theme as soon as it changes. All its bu
 
 | Dark theme, during a run | Light theme, with the settings unfolded |
 | --- | --- |
-| ![The Caddis panel in Rhino's dark theme, with a run in progress and the code of the first run](Docs/panel-dark.png) | ![The Caddis panel in Rhino's light theme, with the settings unfolded and the output of the third run](Docs/panel-light.png) |
+| ![The Caddis panel in Rhino's dark theme: run r5 is in progress on the background thread, with Cancel in place of Reset, and the code of run r3 is shown](Docs/panel-dark.png) | ![The Caddis panel in Rhino's light theme: the settings are unfolded with the agents first, and the output of run r3 is shown](Docs/panel-light.png) |
 
-Both screenshots were taken in Rhino 9.0 with Caddis 0.3.6, during and after the [exemplary run](#exemplary-run) below.
+Both screenshots were taken in Rhino 8 with a local build after Caddis 0.3.10, during and after five short runs:
+`r1` gets the document, `r2` adds a circle, `r3` adds five spheres and prints where they are, `c4` runs the command `_Zoom _All _Extents`,
+and `r5` counts to ten on the background thread, one step a second.
 
 <details>
 <summary>What the panel shows</summary>
 
-- `Server` shows where the server listens. A click on the URL copies it, a right-click also offers the URL that agents call. Its tooltip lists the latest request of each MCP client. `Start` / `Stop` the server.
-- `F# session` shows its state and thread mode, or, while a run waits or runs, the label of the frame on its yellow, e.g. `Caddis running r12 · 4 s`. `Cancel` stops a run on the background thread while it is in progress, `Reset` starts a new F# session.
-- While the server runs, `Agents` shows whether Claude Code, Codex and Claude Desktop are set up for this Rhino:
-  a green dot if they are, amber if they are set up for another app, gray if they aren't set up, with `Set up` or `Switch here`,
-  and how long ago their latest request came, see [Connect an AI agent](../README.md#4-connect-an-ai-agent).
-- The `Settings` row shows the version of Caddis and unfolds the thread mode and the options `Start with Rhino`, `Echo output to the command line`,
-  `Cancel commands in scripts that wait for input` and `Frame the drawing area while a run is in progress`, and shows the versions of .NET, FSharp.Core and FSharp.Compiler.Service, and whether this is the latest Caddis.
+- Each button has an icon before its text. The buttons of the status, of the agents and of the runs each have one width and line up at the right, at any width of the panel.
+- `Server` shows where the server listens, e.g. `127.0.0.1:7810`. A click on it copies the URL, a right-click also offers the URL that agents call. Its tooltip lists the latest request of each MCP client. `Start` / `Stop` the server.
+- `F# session` shows its state and thread mode, or, while a run waits or runs, the label of the frame on its yellow, e.g. `Caddis running r12 · 4 s`. `Reset` starts a new F# session. While a run is in progress, `Cancel` takes its place and stops a run on the background thread.
+- While the server runs, `Agents` shows the agents that are set up, a green dot for this Rhino, amber for another one,
+  with how long ago their latest request came, see [Connect an AI agent](../README.md#4-connect-an-ai-agent).
+  While none is set up for this Rhino, `Set up…` unfolds the settings.
+- The `Settings` row shows the version of Caddis and unfolds the settings. First Claude Code, Codex and Claude Desktop, each with its state,
+  and `Set up` or `Switch here` when there is something to do. Then the thread mode and the options `Start with Rhino`, `Echo output to the command line`,
+  `Cancel commands in scripts that wait for input` and `Frame the drawing area while a run is in progress`, and the versions of .NET, FSharp.Core and FSharp.Compiler.Service, and whether this is the latest Caddis.
 - When a newer Caddis is on Yak, a blue notice says so: update it in Rhino's `PackageManager`.
   Once it is installed, the notice says that Rhino loads it when it restarts. Caddis checks Yak when Rhino starts.
 - Internal errors of Caddis show in an amber notice, with `Show` and `Clear`. Red is only for runs that failed.

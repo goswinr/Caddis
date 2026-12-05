@@ -64,6 +64,16 @@ let host name = {
 
 let click (button: Button) = button.RaiseEvent(RoutedEventArgs(Button.ClickEvent))
 
+let runWithId id kind code =
+    Run(id, kind, UiThread, code, "example.fsx", Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString "N"), 10000, false)
+
+let run kind code = runWithId "r1" kind code
+
+let finished id kind status code =
+    let r = runWithId id kind code
+    r.Complete(RunOutcome.ofStatus status) |> ignore
+    r
+
 [<AvaloniaTheory>]
 [<InlineData("Rhino")>]
 [<InlineData("Revit")>]
@@ -177,58 +187,91 @@ let ``theme is scoped and subscriptions survive detaching and reopening`` () =
     finally window.Close()
     Assert.Equal(0, subscriptions)
 
-[<AvaloniaFact>]
-let ``while the server runs, its URL copies on a click and the agents show where they are set up and their latest request`` () = task {
-    use engineHost = new HeadlessHost(ignore)
+/// A server whose agents read their config files from a new temporary folder, see AgentConfigs, and the path of each agent's file there.
+let serverWithAgents (engineHost: HeadlessHost) (settings: CaddisSettings) =
     let store = SettingsStore(Path.Combine(Path.GetTempPath(), "CaddisPanelTests", Guid.NewGuid().ToString "N"))
-    store.Save { CaddisSettings.defaults with port = 27910 }
-    use server = new CaddisServer(engineHost, store)
+    store.Save settings
+    let server = new CaddisServer(engineHost, store)
     let dir = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "CaddisPanelTests", Guid.NewGuid().ToString "N")).FullName
     let path agent = Path.Combine(dir, (match agent with ClaudeCode -> ".claude.json" | Codex -> "config.toml" | ClaudeDesktop -> Path.Combine("Claude", "extensions-installations.json")))
     server.AgentConfigs <- AgentConfigs path
+    server, path
+
+[<AvaloniaFact>]
+let ``while the server runs, its URL copies on a click and the agents show where they are set up and their latest request`` () = task {
+    use engineHost = new HeadlessHost(ignore)
+    let server, path = serverWithAgents engineHost { CaddisSettings.defaults with port = 27910 }
+    use server = server
     let copied = ref ""
     let view = PanelView({ host "Revit" with Server = (fun () -> Some server); SetClipboard = fun text -> copied.Value <- text; true })
     let window = Window(Content = view, Width = 600, Height = 600)
-    let state name = view.FindControl<TextBlock>(name + "State").Text
+    let text name = view.FindControl<TextBlock>(name).Text
+    let shown name = view.FindControl<Control>(name).IsVisible
     let action name = view.FindControl<Button>(name + "Action")
     let tipOf (c: Control) = string (ToolTip.GetTip c)
+    // in the settings
+    let rowTip name = tipOf (view.FindControl<Grid>(name + "Row"))
     let dotOf name = view.FindControl<Shapes.Ellipse>(name + "Dot").Classes
+    // in the status
+    let itemTip name = tipOf (view.FindControl<DockPanel>(name + "Item"))
+    let itemDotOf name = view.FindControl<Shapes.Ellipse>(name + "ItemDot").Classes
     try
         window.Show()
         view.Refresh()
-        Assert.False(view.FindControl<StackPanel>("Agents").IsVisible)
+        Assert.False(shown "AgentsSummary")
+        Assert.False(shown "Agents")
+        Assert.False(shown "AgentsSetUp")
         match server.Start() with
         | Ok _ -> ()
         | Error e -> failwith e
         // the F# session that Start creates in the background, before the next test creates its own
         do! server.Service.Fsi.Initialize()
+        view.Refresh()
+        // None set up: Set up beside the agents unfolds the settings, where they are set up.
+        Assert.True(shown "AgentsNone")
+        Assert.Equal("None set up for this Revit", text "AgentsNone")
+        Assert.True(shown "AgentsSetUp")
+        Assert.False(view.FindControl<Border>("Settings").IsVisible)
+        click (view.FindControl<Button> "AgentsSetUp")
+        Assert.True(view.FindControl<ToggleButton>("SettingsToggle").IsChecked.GetValueOrDefault())
+        Assert.True(view.FindControl<Border>("Settings").IsVisible)
+        Assert.True(shown "Agents")
+        Assert.Equal("Set up", string (action "Claude").Content)
+        Assert.Equal("not set up", text "ClaudeState")
         File.WriteAllText(path ClaudeCode, """{"mcpServers":{"caddis":{"type":"http","url":""" + "\"" + server.McpUrl + "\"}}}")
         File.WriteAllText(path Codex, "[mcp_servers.caddis]\nurl = \"http://127.0.0.1:27919/mcp\"\n")
         view.Refresh()
-        // The server's URL, which a click copies, and the right-click menu, which also has the URL for agents.
+        // The server's URL without http://, which a click copies, and the right-click menu, which also has the URL for agents.
         let copyUrl = view.FindControl<Button> "CopyUrl"
         Assert.True copyUrl.IsVisible
-        Assert.Equal(server.Url, view.FindControl<TextBlock>("ServerUrl").Text)
+        Assert.Equal("127.0.0.1:27910", text "ServerUrl")
         Assert.Contains("ok", view.FindControl<Shapes.Ellipse>("ServerDot").Classes)
         click copyUrl
         Assert.Equal(server.Url, copied.Value)
-        Assert.True(view.FindControl<TextBlock>("CopiedNote").IsVisible)
-        Assert.Equal("Copied", view.FindControl<TextBlock>("CopiedNote").Text)
-        Assert.True(view.FindControl<Shapes.Path>("CopiedIcon").IsVisible)
+        Assert.True(shown "CopiedNote")
+        Assert.Equal("Copied", text "CopiedNote")
+        Assert.True(shown "CopiedIcon")
         let urlMenu = copyUrl.ContextMenu.ItemsSource |> Seq.cast<MenuItem> |> Seq.toList
         Assert.Equal($"Copy {server.McpUrl}", string urlMenu[1].Header)
         urlMenu[1].RaiseEvent(RoutedEventArgs(MenuItem.ClickEvent))
         Assert.Equal(server.McpUrl, copied.Value)
-        Assert.True(view.FindControl<StackPanel>("Agents").IsVisible)
-        Assert.Equal("Claude Code", state "Claude")
+        // Claude Code is set up here: green in the status and in the settings, without a button. Set up is gone from the status.
+        Assert.False(shown "AgentsNone")
+        Assert.False(shown "AgentsSetUp")
+        Assert.True(shown "AgentsSummary")
+        Assert.True(shown "ClaudeItem")
+        Assert.Equal("Claude Code", text "ClaudeItemName")
+        Assert.Contains("ok", itemDotOf "Claude")
+        Assert.Equal("Claude Code", text "ClaudeName")
         Assert.Contains("ok", dotOf "Claude")
         Assert.False((action "Claude").IsVisible)
-        Assert.Contains("Claude Code: set up", tipOf (view.FindControl<TextBlock> "ClaudeState"))
-        Assert.Contains(server.McpUrl, tipOf (view.FindControl<TextBlock> "ClaudeState"))
-        // no request yet: nothing beside the name
-        let latest = view.FindControl<TextBlock> "ClaudeLatest"
-        Assert.False latest.IsVisible
-        Assert.Contains("No request from Claude Code to this Revit yet.", tipOf (view.FindControl<TextBlock> "ClaudeState"))
+        Assert.Contains("Claude Code: set up", rowTip "Claude")
+        Assert.Contains(server.McpUrl, rowTip "Claude")
+        Assert.Contains("Claude Code: set up", itemTip "Claude")
+        // no request yet: nothing beside the name in the status, "set up" in the settings
+        Assert.False(shown "ClaudeItemState")
+        Assert.Equal("set up", text "ClaudeState")
+        Assert.Contains("No request from Claude Code to this Revit yet.", rowTip "Claude")
         Assert.Contains("No MCP requests yet.", tipOf copyUrl)
         // Claude Code starts a session: how long ago beside its name, the request in the tooltips
         use client = new System.Net.Http.HttpClient()
@@ -237,56 +280,201 @@ let ``while the server runs, its URL copies on a click and the agents show where
         let! resp = client.PostAsync(server.McpUrl, content)
         resp.EnsureSuccessStatusCode() |> ignore
         view.Refresh()
-        Assert.True latest.IsVisible
-        Assert.Equal("just now", latest.Text)
-        Assert.Contains("Latest request to this Revit: initialize at", tipOf (view.FindControl<TextBlock> "ClaudeState"))
+        Assert.True(shown "ClaudeItemState")
+        Assert.Equal("just now", text "ClaudeItemState")
+        Assert.Equal("just now", text "ClaudeState")
+        Assert.Contains("Latest request to this Revit: initialize at", rowTip "Claude")
+        Assert.Contains("Latest request to this Revit: initialize at", itemTip "Claude")
         Assert.Contains("Claude Code: initialize, just now", tipOf copyUrl)
-        Assert.False((view.FindControl<TextBlock> "CodexLatest").IsVisible)
+        // Codex is set up for a port where no Caddis listens: amber, with Switch here in the settings
+        Assert.True(shown "CodexItem")
+        Assert.Equal("for port 27919", text "CodexItemState")
+        Assert.Equal("for port 27919", text "CodexState")
+        Assert.Contains("warn", itemDotOf "Codex")
         Assert.Contains("warn", dotOf "Codex")
-        Assert.Contains("Codex: set up elsewhere", tipOf (view.FindControl<TextBlock> "CodexState"))
+        Assert.Contains("Codex: set up elsewhere", rowTip "Codex")
+        Assert.Contains("'Switch here' under Settings", itemTip "Codex")
         Assert.Equal("Switch here", string (action "Codex").Content)
-        Assert.Contains("http://127.0.0.1:27919/mcp", tipOf (view.FindControl<TextBlock> "CodexState"))
+        Assert.Contains("http://127.0.0.1:27919/mcp", rowTip "Codex")
         // the tooltip of Switch here says how the port is taken over, and what Set up does if it can't be
         Assert.Contains("It asks the Caddis on port 27919 to hand the port over: POST http://127.0.0.1:27919/release.", tipOf (action "Codex"))
         Assert.Contains(server.CodexMcpCommand, tipOf (action "Codex"))
         File.Delete(path Codex)
         view.Refresh()
+        // not set up and no request: only in the settings
+        Assert.False(shown "CodexItem")
         Assert.DoesNotContain("ok", dotOf "Codex")
         Assert.DoesNotContain("warn", dotOf "Codex")
-        Assert.Contains("Codex: not set up", tipOf (view.FindControl<TextBlock> "CodexState"))
+        Assert.Equal("not set up", text "CodexState")
+        Assert.Contains("Codex: not set up", rowTip "Codex")
         Assert.Equal("Set up", string (action "Codex").Content)
         // the tooltip of Set up says which commands it runs and which file Codex writes
         Assert.Contains("  " + server.CodexMcpCommand, tipOf (action "Codex"))
         Assert.Contains($"[mcp_servers.caddis] in {path Codex}", tipOf (action "Codex"))
         Assert.Contains("Right-click to copy the commands", tipOf (action "Codex"))
         // a right-click on the row copies the command
-        let menu = view.FindControl<StackPanel>("CodexRow").ContextMenu
+        let menu = view.FindControl<Grid>("CodexRow").ContextMenu
         let copy = menu.ItemsSource |> Seq.cast<MenuItem> |> Seq.head
         copy.RaiseEvent(RoutedEventArgs(MenuItem.ClickEvent))
         Assert.Equal(server.CodexMcpCommand, copied.Value)
-        Assert.Contains("Copied the command", view.FindControl<TextBlock>("AgentNote").Text)
+        Assert.Contains("Copied the command", text "AgentNote")
         // Claude Desktop only once it is installed, it gets an extension
-        Assert.False(view.FindControl<StackPanel>("DesktopRow").IsVisible)
+        Assert.False(shown "DesktopRow")
         Directory.CreateDirectory(Path.GetDirectoryName(path ClaudeDesktop)) |> ignore
         view.Refresh()
-        Assert.True(view.FindControl<StackPanel>("DesktopRow").IsVisible)
-        Assert.Contains("Claude Desktop: not set up", tipOf (view.FindControl<TextBlock> "DesktopState"))
+        Assert.True(shown "DesktopRow")
+        Assert.False(shown "DesktopItem")
+        Assert.Contains("Claude Desktop: not set up", rowTip "Desktop")
         Assert.Contains("caddis.mcpb:", tipOf (action "Desktop"))
         Assert.Contains("runs relay.js with its own Node", tipOf (action "Desktop"))
         Assert.DoesNotContain("Right-click", tipOf (action "Desktop"))
-        Assert.Null(view.FindControl<StackPanel>("DesktopRow").ContextMenu)
+        Assert.Null(view.FindControl<Grid>("DesktopRow").ContextMenu)
         let extension = Json.obj [ "id", Json.ofString "x"; "manifest", DesktopExtension.manifest (server.DesktopBundle()) ]
         File.WriteAllText(path ClaudeDesktop, Json.toText (Json.obj [ "extensions", Json.obj [ "x", extension ] ]))
         view.Refresh()
         Assert.Contains("ok", dotOf "Desktop")
+        Assert.Contains("ok", itemDotOf "Desktop")
+        Assert.True(shown "DesktopItem")
         Assert.False((action "Desktop").IsVisible)
+        // Only Codex sent a request, while it is not set up, e.g. for a project only: gray, how long ago, and Set up in the status.
+        File.WriteAllText(path ClaudeCode, "{}")
+        File.WriteAllText(path ClaudeDesktop, "{}")
+        view.Refresh()
+        Assert.True(shown "ClaudeItem")
+        Assert.DoesNotContain("ok", itemDotOf "Claude")
+        Assert.Equal("just now", text "ClaudeItemState")
+        Assert.Contains("'Set up' under Settings", itemTip "Claude")
+        Assert.False(shown "DesktopItem")
+        Assert.False(shown "AgentsNone")
+        Assert.True(shown "AgentsSetUp")
         server.Stop()
         view.Refresh()
-        Assert.False(view.FindControl<StackPanel>("Agents").IsVisible)
+        Assert.False(shown "AgentsSummary")
+        Assert.False(shown "AgentsSetUp")
+        Assert.False(shown "Agents")
         Assert.False copyUrl.IsVisible
-        Assert.Equal("Stopped", view.FindControl<TextBlock>("ServerStopped").Text)
+        Assert.Equal("Stopped", text "ServerStopped")
     finally window.Close()
 }
+
+[<AvaloniaFact>]
+let ``while a run is in progress Cancel takes the place of Reset`` () = task {
+    use engineHost = new HeadlessHost(ignore)
+    let store = SettingsStore(Path.Combine(Path.GetTempPath(), "CaddisPanelTests", Guid.NewGuid().ToString "N"))
+    store.Save { CaddisSettings.defaults with threadMode = Background }
+    use server = new CaddisServer(engineHost, store)
+    let view = PanelView({ host "Rhino" with Server = (fun () -> Some server) })
+    let window = Window(Content = view, Width = 600, Height = 600)
+    let reset = view.FindControl<Button> "Reset"
+    let cancel = view.FindControl<Button> "Cancel"
+    try
+        window.Show()
+        do! server.Service.Fsi.Initialize()
+        view.Refresh()
+        Assert.True reset.IsVisible
+        Assert.False cancel.IsVisible
+        let args: EvalArgs = { code = Some "System.Threading.Thread.Sleep 1500"; path = None; timeoutMs = None; waitMs = Some 0; recordUndo = false }
+        let! r = server.Service.StartEval args
+        let deadline = DateTime.UtcNow.AddSeconds 30
+        while server.Service.Fsi.Current.IsNone && not r.IsFinished && DateTime.UtcNow < deadline do
+            do! Task.Delay 20
+        view.Refresh()
+        Assert.True cancel.IsVisible
+        // a run on the background thread can be cancelled
+        Assert.True cancel.IsEnabled
+        Assert.False reset.IsVisible
+        // in the same place, the column of the status's buttons
+        Assert.Same(reset.Parent, cancel.Parent)
+        do! r.Completion
+        view.Refresh()
+        Assert.True reset.IsVisible
+        Assert.False cancel.IsVisible
+    finally window.Close()
+}
+
+/// The headless platform of the tests draws text with stub glyphs, wider than those of Segoe UI or San Francisco:
+/// e.g. "Export all" takes 151 px. Below 450 px the run header overflows here, not in the apps.
+[<AvaloniaFact>]
+let ``the buttons of a group have one width and line up at the right when the panel is resized`` () = task {
+    use engineHost = new HeadlessHost(ignore)
+    let server, path = serverWithAgents engineHost { CaddisSettings.defaults with port = 27912 }
+    use server = server
+    server.Service.Runs.Add(finished "r1" FSharpCode Succeeded "let a = 1")
+    let services = { host "Rhino" with Server = (fun () -> Some server) }
+    services.Errors.Add "Caddis: an error"
+    let view = PanelView(services)
+    let window = Window(Content = view, Width = 600, Height = 700)
+    let button name = view.FindControl<Button> name
+    let left (b: Button) = (b.TranslatePoint(Point(0.0, 0.0), view)).Value.X
+    let right (b: Button) = left b + b.Bounds.Width
+    let sameWidth (buttons: Button list) =
+        for b in buttons do
+            Assert.True(b.IsVisible, b.Name)
+            Assert.Equal(buttons.Head.Bounds.Width, b.Bounds.Width, 1)
+    let sameRight (a: Button) (b: Button) =
+        Assert.True(abs (right a - right b) < 0.5, $"{a.Name} ends at {right a}, {b.Name} at {right b}")
+    try
+        window.Show()
+        match server.Start() with
+        | Ok _ -> ()
+        | Error e -> failwith e
+        do! server.Service.Fsi.Initialize()
+        // Codex is set up for another port: Switch here, the others Set up
+        File.WriteAllText(path Codex, "[mcp_servers.caddis]\nurl = \"http://127.0.0.1:27919/mcp\"\n")
+        Directory.CreateDirectory(Path.GetDirectoryName(path ClaudeDesktop)) |> ignore
+        view.FindControl<ToggleButton>("SettingsToggle").IsChecked <- true
+        view.Refresh()
+        view.FindControl<ListBox>("Runs").SelectedIndex <- 0
+        for width in [ 600.0; 450.0; 800.0 ] do
+            window.Width <- width
+            Dispatcher.UIThread.RunJobs()
+            window.UpdateLayout()
+            // the status: Stop, Reset and Set up
+            sameWidth [ button "StartStop"; button "Reset"; button "AgentsSetUp" ]
+            sameRight (button "StartStop") (button "Reset")
+            sameRight (button "StartStop") (button "AgentsSetUp")
+            // the agents in the settings: Set up and Switch here
+            Assert.Equal("Switch here", string (button "CodexAction").Content)
+            sameWidth [ button "ClaudeAction"; button "CodexAction"; button "DesktopAction" ]
+            sameRight (button "ClaudeAction") (button "CodexAction")
+            // the runs: Export all right above Export, Run again beside it
+            sameWidth [ button "ExportAll"; button "RunAgain"; button "ExportCode" ]
+            sameRight (button "ExportAll") (button "ExportCode")
+            // the internal errors: Show and Clear
+            let toggle = view.FindControl<ToggleButton> "ErrorsToggle"
+            Assert.Equal(toggle.Bounds.Width, (button "ClearErrors").Bounds.Width, 1)
+            // nothing cut off at the right
+            for b in [ button "StartStop"; button "CodexAction"; button "ExportCode" ] do
+                Assert.True(right b <= view.Bounds.Width, $"{width}: {b.Name} ends at {right b}")
+    finally window.Close()
+}
+
+[<AvaloniaFact>]
+let ``the buttons have an icon in the color of their text, also when disabled`` () =
+    let view = PanelView(host "Rhino")
+    let window = Window(Content = view, Width = 600, Height = 600)
+    try
+        window.Show()
+        view.Refresh()
+        window.UpdateLayout()
+        for name in [ "StartStop"; "Reset"; "Cancel"; "AgentsSetUp"; "GetSdk"; "ClearErrors"; "ExportAll"; "RunAgain"; "ExportCode"; "GitHub" ] do
+            match view.FindControl<Button>(name).Content with
+            | :? IconLabel as l ->
+                Assert.NotNull l.Icon
+                Assert.False(String.IsNullOrEmpty l.Text, name)
+            | other -> failwith $"{name} has no icon: {other}"
+        Assert.Equal("Start", string (view.FindControl<Button>("StartStop").Content))
+        Assert.IsType<IconLabel>(view.FindControl<ToggleButton>("ErrorsToggle").Content) |> ignore
+        // Export all is disabled without runs: its icon is gray like its text.
+        let exportAll = view.FindControl<Button> "ExportAll"
+        Assert.False exportAll.IsEnabled
+        let icon = exportAll.GetVisualDescendants() |> Seq.pick (function :? Shapes.Path as p -> Some p | _ -> None)
+        let label = exportAll.GetVisualDescendants() |> Seq.pick (function :? TextBlock as t -> Some t | _ -> None)
+        Assert.Equal("Export all", label.Text)
+        Assert.NotNull icon.Stroke
+        Assert.Same(label.Foreground, icon.Stroke)
+        Assert.Same(view.Resources["Caddis.Disabled"], icon.Stroke)
+    finally window.Close()
 
 [<AvaloniaFact>]
 let ``recommends the .NET SDK while scripts can't use NuGet packages`` () =
@@ -318,16 +506,6 @@ let ``recommends the .NET SDK while scripts can't use NuGet packages`` () =
     finally
         window.Close()
         setHost prev
-
-let runWithId id kind code =
-    Run(id, kind, UiThread, code, "example.fsx", Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString "N"), 10000, false)
-
-let run kind code = runWithId "r1" kind code
-
-let finished id kind status code =
-    let r = runWithId id kind code
-    r.Complete(RunOutcome.ofStatus status) |> ignore
-    r
 
 [<AvaloniaFact>]
 let ``Revit uses the shared formatted code viewer and can show the original code`` () = task {

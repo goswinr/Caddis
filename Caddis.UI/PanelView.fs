@@ -85,14 +85,31 @@ type RunRow(id: string, kind: RunKind, status: RunStatus, started: string, time:
     /// True while the run is in progress: its time is shown on yellow.
     member _.IsRunning = (status = Running)
 
-/// The controls of an AI agent in the panel: a dot for its state, its name, how long ago its latest request came,
+/// The content of a button: an icon, lines in a 12 × 12 box, before the text. A DataTemplate in PanelView.axaml shows it,
+/// with the icon in the color of the text. The icons are the resources 'Caddis.Icon.*' there.
+/// A record, so that setting the same icon and text again, every second, changes nothing.
+[<CLIMutable>]
+type IconLabel = {
+    Icon: Geometry
+    Text: string
+    }
+    with
+    /// The text, e.g. "Reset".
+    override this.ToString() = this.Text
+
+/// The controls of an AI agent in the panel. In the status, while it is set up or sent a request: an item with a dot for its state,
+/// its name, and how long ago its latest request came or where it is set up. In the settings: a row with the dot, the name, the state,
 /// and a button to set it up or to switch it to this app.
 type internal AgentRow = {
     Agent: McpAgent
-    Row: StackPanel
+    Item: DockPanel
+    ItemDot: Shapes.Ellipse
+    ItemName: TextBlock
+    ItemState: TextBlock
+    Row: Grid
     Dot: Shapes.Ellipse
+    Name: TextBlock
     State: TextBlock
-    Latest: TextBlock
     Action: Button
     }
 
@@ -154,16 +171,24 @@ type PanelView(host: PanelHost) as this =
     let cancel: Button = find "Cancel"
     let reset: Button = find "Reset"
     let agentsLabel: TextBlock = find "AgentsLabel"
+    let agentsSummary: WrapPanel = find "AgentsSummary"
+    let agentsNone: TextBlock = find "AgentsNone"
+    let agentsSetUp: Button = find "AgentsSetUp"
+    let agentsSetupLabel: TextBlock = find "AgentsSetupLabel"
     let agents: StackPanel = find "Agents"
     let agentNote: TextBlock = find "AgentNote"
     let agentRows =
         [ ClaudeCode, "Claude"; Codex, "Codex"; ClaudeDesktop, "Desktop" ]
         |> List.map (fun (agent, prefix) -> {
             Agent = agent
+            Item = find (prefix + "Item")
+            ItemDot = find (prefix + "ItemDot")
+            ItemName = find (prefix + "ItemName")
+            ItemState = find (prefix + "ItemState")
             Row = find (prefix + "Row")
             Dot = find (prefix + "Dot")
+            Name = find (prefix + "Name")
             State = find (prefix + "State")
-            Latest = find (prefix + "Latest")
             Action = find (prefix + "Action")
         })
     let settingsToggle: Primitives.ToggleButton = find "SettingsToggle"
@@ -202,6 +227,21 @@ type PanelView(host: PanelHost) as this =
     let codeView: TextEditor = find "CodeView"
     let formatCheck: CheckBox = find "FormatCheck"
     let message: TextBlock = find "Message"
+
+    /// The content of a button whose text changes: the icon 'Caddis.Icon.<icon>' of PanelView.axaml and the text.
+    let label (icon: string) (text: string) : IconLabel =
+        match this.TryFindResource("Caddis.Icon." + icon) with
+        | true, (:? Geometry as g) -> { Icon = g; Text = text }
+        | _ -> { Icon = null; Text = text }
+
+    let startLabel = label "Start" "Start"
+    let stopLabel = label "Stop" "Stop"
+    let showLabel = label "Show" "Show"
+    let hideLabel = label "Hide" "Hide"
+    let setUpLabel = label "Add" "Set up"
+    let settingUpLabel = label "Add" "Setting up..."
+    let switchLabel = label "Switch" "Switch here"
+    let cancelLabel = label "Cancel" "Cancel"
 
     /// The context menu of the server's URL: copy it, or the URL that AI agents call.
     let copyServerUrl = MenuItem()
@@ -419,7 +459,7 @@ type PanelView(host: PanelHost) as this =
             errorsNotice.IsVisible <- true
             errorsText.Text <- if lines.Length = 1 then "1 internal error" else $"{lines.Length} internal errors"
             let shown = errorsToggle.IsChecked.GetValueOrDefault()
-            errorsToggle.Content <- if shown then "Hide" else "Show"
+            errorsToggle.Content <- if shown then hideLabel else showLabel
             if shown then
                 host.Errors.MarkSeen()
                 // Setting the text clears the selection, so only when there are other errors.
@@ -427,18 +467,32 @@ type PanelView(host: PanelHost) as this =
                 if errorList.Text <> text then errorList.Text <- text
             errorsText.FontWeight <- if host.Errors.Unseen > 0 then FontWeight.Bold else FontWeight.Normal
 
-    /// The state of each agent in its dot and its tooltip, how long ago its latest request came beside its name,
-    /// and its button: Set up, Switch here, or Cancel while a switch waits.
-    /// The tooltips of the buttons say step by step what they do, from CaddisServer.SetUpSteps and SwitchSteps.
+    /// Shows or hides the agents in the status and in the settings: they show only while the server is running.
+    let showAgents (visible: bool) =
+        agentsLabel.IsVisible <- visible
+        agentsSummary.IsVisible <- visible
+        agentsSetupLabel.IsVisible <- visible
+        agents.IsVisible <- visible
+        if not visible then
+            agentsNone.IsVisible <- false
+            agentsSetUp.IsVisible <- false
+
+    /// The agents. In the status, those that are set up or sent a request: the state in the color of the dot, and how long ago
+    /// the latest request came or where the agent is set up; Set up while none is set up for this app.
+    /// In the settings, each installed agent with its state and its button: Set up, Switch here, or Cancel while a switch waits.
+    /// The tooltips name the state and the latest request. Those of the buttons say step by step what they do,
+    /// from CaddisServer.SetUpSteps and SwitchSteps.
     let refreshAgents (s: CaddisServer) =
-        agents.IsVisible <- s.IsRunning
-        agentsLabel.IsVisible <- s.IsRunning
+        showAgents s.IsRunning
         if s.IsRunning then
             let app = host.Name
             let serverName = s.Service.Host.Info.mcpServerName
             let now = DateTime.UtcNow
+            let mutable anyHere = false
+            let mutable anyListed = false
             for row in agentRows do
-                row.Row.IsVisible <- s.AgentConfigs.IsInstalled row.Agent
+                let installed = s.AgentConfigs.IsInstalled row.Agent
+                row.Row.IsVisible <- installed
                 let name = McpAgent.name row.Agent
                 let state = s.AgentState row.Agent
                 let isExtension = (McpAgent.program row.Agent).IsNone
@@ -446,46 +500,67 @@ type PanelView(host: PanelHost) as this =
                 let copyHint = if isExtension then [] else [ "Right-click to copy the commands, e.g. to run them in a terminal yourself." ]
                 // Where the agent's config points, not whether it runs: each MCP request is a POST of its own.
                 let points = if isExtension then $"Its extension '{serverName}' relays to" else $"Its MCP server '{serverName}' has the URL"
-                let label, stateTip =
+                // The requests that came, from the client name of their MCP session, whatever the config says.
+                let latest = s.LatestSession row.Agent
+                let ago = latest |> Option.map (fun l -> McpSession.ago now l.time)
+                // The state in words for the tooltip, in a few words for the rows, e.g. "in another Rhino", and the tooltip's lines.
+                let label, short, stateTip =
                     match state with
                     | AgentState.SetUpHere ->
                         "set up",
+                        ago |> Option.defaultValue "set up",
                         [
                             $"{points} {s.McpUrl}, where this {app} listens."
                             if not isExtension then
                                 $"Sessions of {name} that were open before it was set up see Caddis after a restart."
                         ]
-                    | AgentState.NotSetUp when isExtension -> "not set up", [ $"{name} has no extension '{serverName}' turned on." ]
-                    | AgentState.NotSetUp -> "not set up", [ $"{name} has no MCP server '{serverName}' for all your projects." ]
+                    | AgentState.NotSetUp when isExtension -> "not set up", "not set up", [ $"{name} has no extension '{serverName}' turned on." ]
+                    | AgentState.NotSetUp -> "not set up", "not set up", [ $"{name} has no MCP server '{serverName}' for all your projects." ]
                     | AgentState.SetUpElsewhere url ->
-                        let where =
-                            match McpAgent.localPort url |> Option.bind s.InstanceOnPort with
-                            | Some(other, "") -> [ $"where Caddis in {other} listens." ]
-                            | Some(other, title) -> [ $"where Caddis in {other} listens:"; title ]
-                            | None -> [ $"where no other Caddis listens." ]
-                        "set up elsewhere", $"{points} {url}," :: where
-                // The requests that came, from the client name of their MCP session, whatever the config says.
-                let latest = s.LatestSession row.Agent
+                        let port = McpAgent.localPort url
+                        let short, where =
+                            match port |> Option.bind s.InstanceOnPort, port with
+                            | Some(other, ""), _ -> $"in another {app}", [ $"where Caddis in {other} listens." ]
+                            | Some(other, title), _ -> $"in another {app}", [ $"where Caddis in {other} listens:"; title ]
+                            | None, Some p -> $"for port {p}", [ $"where no other Caddis listens." ]
+                            | None, None -> "elsewhere", [ $"where no other Caddis listens." ]
+                        "set up elsewhere", short, $"{points} {url}," :: where
                 let activity =
                     match latest with
                     | Some l ->
                         let at = l.time.ToLocalTime().ToString "HH:mm:ss"
                         $"Latest request to this {app}: {l.latest} at {at}, {McpSession.ago now l.time}."
                     | None -> $"No request from {name} to this {app} yet."
-                // The state is in the color of the dot and in the tooltip. The button shows only when there is something to do.
-                row.State.Text <- name
-                row.Latest.Text <- latest |> Option.map (fun l -> McpSession.ago now l.time) |> Option.defaultValue ""
-                row.Latest.IsVisible <- latest.IsSome
-                let stateTip = tip ($"{name}: {label}" :: stateTip @ [ activity ])
-                ToolTip.SetTip(row.State, stateTip)
-                ToolTip.SetTip(row.Latest, stateTip)
-                ToolTip.SetTip(row.Dot, stateTip)
-                setDot row.Dot (match state with AgentState.SetUpHere -> "ok" | AgentState.SetUpElsewhere _ -> "warn" | AgentState.NotSetUp -> "")
+                let dot = match state with AgentState.SetUpHere -> "ok" | AgentState.SetUpElsewhere _ -> "warn" | AgentState.NotSetUp -> ""
+                let stateLines = $"{name}: {label}" :: stateTip @ [ activity ]
+                anyHere <- anyHere || state = AgentState.SetUpHere
+                // In the status: the agents that can reach an app, here or elsewhere, or did reach this one, e.g. set up only for a project.
+                let listed = installed && (state <> AgentState.NotSetUp || latest.IsSome)
+                anyListed <- anyListed || listed
+                row.Item.IsVisible <- listed
+                row.ItemName.Text <- name
+                setDot row.ItemDot dot
+                row.ItemState.Text <-
+                    match state with
+                    | AgentState.SetUpElsewhere _ -> short
+                    | _ -> ago |> Option.defaultValue ""
+                row.ItemState.IsVisible <- row.ItemState.Text <> ""
+                let whatToDo =
+                    match state with
+                    | AgentState.SetUpHere -> []
+                    | AgentState.SetUpElsewhere _ -> [ $"'Switch here' under Settings has it call this {app}." ]
+                    | AgentState.NotSetUp -> [ $"'Set up' under Settings adds Caddis in this {app} to it, for all your projects." ]
+                ToolTip.SetTip(row.Item, tip (stateLines @ whatToDo))
+                // In the settings: the state in the color of the dot, in words and in the tooltip. The button shows only when there is something to do.
+                row.Name.Text <- name
+                row.State.Text <- short
+                setDot row.Dot dot
+                ToolTip.SetTip(row.Row, tip stateLines)
                 match agentWork with
                 | Some(agent, cts) when agent = row.Agent ->
                     row.Action.IsVisible <- true
                     row.Action.IsEnabled <- cts.IsSome
-                    row.Action.Content <- if cts.IsSome then "Cancel" else "Setting up..."
+                    row.Action.Content <- if cts.IsSome then cancelLabel else settingUpLabel
                     ToolTip.SetTip(row.Action, $"Stop waiting for the other {app}, it keeps the port.")
                 | _ ->
                     row.Action.IsVisible <- state <> AgentState.SetUpHere
@@ -493,13 +568,17 @@ type PanelView(host: PanelHost) as this =
                     match state with
                     | AgentState.SetUpHere -> ()
                     | AgentState.NotSetUp ->
-                        row.Action.Content <- "Set up"
+                        row.Action.Content <- setUpLabel
                         let steps = s.SetUpSteps row.Agent
                         ToolTip.SetTip(row.Action, tip [ $"Set up: add Caddis in this {app} to {name}, for all your projects."; yield! steps; yield! copyHint ])
                     | AgentState.SetUpElsewhere _ ->
-                        row.Action.Content <- "Switch here"
+                        row.Action.Content <- switchLabel
                         let steps = s.SwitchSteps row.Agent
                         ToolTip.SetTip(row.Action, tip [ $"Switch here: have {name} call this {app}."; yield! steps; yield! copyHint ])
+            agentsNone.IsVisible <- not anyListed
+            agentsSetUp.IsVisible <- not anyHere
+            // Beside Set up, the agents keep to their column.
+            Grid.SetColumnSpan(agentsSummary, (if anyHere then 2 else 1))
             match agentNoteText with
             | Some(note, until) when DateTime.UtcNow < until ->
                 agentNote.Text <- note
@@ -524,8 +603,10 @@ type PanelView(host: PanelHost) as this =
         copyUrl.IsVisible <- s.IsRunning
         serverStopped.IsVisible <- not s.IsRunning
         serverStopped.Text <- "Stopped"
-        if serverUrl.Text <> s.Url then
-            serverUrl.Text <- s.Url
+        // Without http://, so that the port shows also in narrow panels.
+        let shown = if s.Url.StartsWith "http://" then s.Url.Substring "http://".Length else s.Url
+        if serverUrl.Text <> shown then
+            serverUrl.Text <- shown
             copyServerUrl.Header <- $"Copy {s.Url}"
             copyMcpUrl.Header <- $"Copy {s.McpUrl}"
         let now = DateTime.UtcNow
@@ -543,10 +624,10 @@ type PanelView(host: PanelHost) as this =
                 yield! requests
             ]
         )
-        startStop.Content <- if s.IsRunning then "Stop" else "Start"
+        startStop.Content <- if s.IsRunning then stopLabel else startLabel
         ToolTip.SetTip(startStop, (if s.IsRunning then stopTip else startTip))
 
-    /// The session's dot and state, e.g. "Ready · background thread", and Cancel while a run is in progress.
+    /// The session's dot and state, e.g. "Ready · background thread", and Cancel in place of Reset while a run is in progress.
     /// While a run waits or runs, the label of the frame around the drawing area on its color, e.g. "Caddis running r5 · 4 s".
     /// In UI-thread mode the panel can't repaint during a run, so it usually shows the run once it has ended: the frame and the taskbar show it.
     let refreshSession (svc: CaddisService) =
@@ -583,6 +664,7 @@ type PanelView(host: PanelHost) as this =
         )
         cancel.IsVisible <- svc.Fsi.Current.IsSome
         cancel.IsEnabled <- svc.Fsi.Current |> Option.exists (fun r -> r.Mode = Background)
+        reset.IsVisible <- svc.Fsi.Current.IsNone
 
     let refresh () =
         let note = host.Message |> Option.map (fun get -> get ()) |> Option.defaultValue ""
@@ -602,8 +684,7 @@ type PanelView(host: PanelHost) as this =
             copyUrl.IsVisible <- false
             serverStopped.IsVisible <- true
             serverStopped.Text <- "Caddis is not loaded."
-            agents.IsVisible <- false
-            agentsLabel.IsVisible <- false
+            showAgents false
         | Some s ->
             let svc = s.Service
             updating <- true
@@ -652,7 +733,7 @@ type PanelView(host: PanelHost) as this =
                         copiedNote.IsVisible <- false))
         |> ignore
 
-    /// Shows what an agent's button did, below the agents, for some seconds, or until the next note for infinity.
+    /// Shows what an agent's button did, below the agents in the settings, for some seconds, or until the next note for infinity.
     let noteAgent (seconds: float) (text: string) =
         agentNoteText <- Some(text, (if Double.IsInfinity seconds then DateTime.MaxValue else DateTime.UtcNow.AddSeconds seconds))
 
@@ -719,6 +800,7 @@ type PanelView(host: PanelHost) as this =
         cancelWaiting.IsVisible <- host.SetCancelWaitingCommands.IsSome
         message.IsVisible <- host.Message.IsSome
         noRuns.Text <- $"No runs yet. Code that AI agents run in {host.Name} shows up here."
+        agentsNone.Text <- $"None set up for this {host.Name}"
         showRunHeader None
 
         use stream = typeof<PanelView>.Assembly.GetManifestResourceStream "Caddis.UI.Resources.Caddis.png"
@@ -746,10 +828,12 @@ type PanelView(host: PanelHost) as this =
             reset,
             tip [ "Start a new F# session. All values, functions and types defined by earlier runs are lost."; "Use it if the session is in a bad state." ]
         )
+        ToolTip.SetTip(agentsNone, $"Claude Code, Codex and Claude Desktop are not set up to call Caddis in this {host.Name}.")
+        ToolTip.SetTip(agentsSetUp, tip [ "Show the agents under Settings,"; $"to set up Claude Code, Codex or Claude Desktop for this {host.Name}." ])
         ToolTip.SetTip(errorsText, tip [ "Errors inside Caddis, not in the runs of scripts."; "Agents go on after most of them. The list helps to report a bug." ])
         ToolTip.SetTip(errorsToggle, tip [ "Show or hide the internal errors of Caddis, newest first,"; "e.g. that the F# session could not be created." ])
         ToolTip.SetTip(clearErrors, tip [ "Remove these errors from the list."; "The notice is hidden until the next error." ])
-        ToolTip.SetTip(settingsToggle, "Show or hide the settings and the version of Caddis.")
+        ToolTip.SetTip(settingsToggle, "Show or hide the setup of the AI agents, the settings and the version of Caddis.")
         ToolTip.SetTip(settingsSummary, host.VersionTip)
         ToolTip.SetTip(version, host.VersionTip)
         ToolTip.SetTip(updateNotice, host.VersionTip)
@@ -821,6 +905,7 @@ type PanelView(host: PanelHost) as this =
                 e.Handled <- true
                 host.OpenUrl repoUrl)
         gitHub.Click.Add(fun _ -> host.OpenUrl repoUrl)
+        agentsSetUp.Click.Add(fun _ -> settingsToggle.IsChecked <- true)
         for row in agentRows do
             row.Action.Click.Add(fun _ -> host.Server () |> Option.iter (fun s -> agentClicked s row))
             // Claude Desktop gets an extension, there is no command to copy

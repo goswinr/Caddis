@@ -61,7 +61,7 @@ The tab `Caddis` on AutoCAD's ribbon has:
 | --- | --- |
 | ![The Caddis tab on AutoCAD's ribbon in its dark theme](Docs/ribbon-dark.png) | ![The Caddis tab on AutoCAD's ribbon in its light theme](Docs/ribbon-light.png) |
 
-The panel is the same as in Rhino and Revit, in an AutoCAD palette: the server, set up of the AI agents, the settings, the recent runs with their output and code.
+The panel is the same as in Rhino and Revit, in an AutoCAD palette: the server, the AI agents that are set up, the settings with the setup of the agents, the recent runs with their output and code.
 The first time, it docks on the right of AutoCAD's window. AutoCAD keeps its place and size from then on, and shows it again at the next start if it was open.
 It follows AutoCAD's dark or light theme. While it has the focus, it gets all keys, also AutoCAD's shortcuts: click into the drawing to give them back to AutoCAD.
 

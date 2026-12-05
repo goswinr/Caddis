@@ -11,8 +11,36 @@
       <ResourceDictionary.MergedDictionaries>
         <ResourceInclude Source="/PanelStyles.axaml" />
       </ResourceDictionary.MergedDictionaries>
+      <!-- The icons of the buttons, lines in a 12 × 12 box, drawn in the color of the button's text, see IconLabel in PanelView.fs. -->
+      <StreamGeometry x:Key="Caddis.Icon.Start">M 3.5,2 L 10,6 L 3.5,10 Z</StreamGeometry>
+      <StreamGeometry x:Key="Caddis.Icon.Stop">M 2.7,2.7 L 9.3,2.7 L 9.3,9.3 L 2.7,9.3 Z</StreamGeometry>
+      <!-- An arrow around, counterclockwise: back to the start. -->
+      <StreamGeometry x:Key="Caddis.Icon.Reset">M 1.2,2.5 L 1.2,5.1 L 3.8,5.1 M 2.3,7.3 A 3.95,3.95 0 1 0 3.2,3.2 L 1.2,5.1</StreamGeometry>
+      <StreamGeometry x:Key="Caddis.Icon.Cancel">M 3,3 L 9,9 M 9,3 L 3,9</StreamGeometry>
+      <StreamGeometry x:Key="Caddis.Icon.Add">M 6,1.8 L 6,10.2 M 1.8,6 L 10.2,6</StreamGeometry>
+      <!-- Two arrows, one each way. -->
+      <StreamGeometry x:Key="Caddis.Icon.Switch">M 1.8,3.8 L 10.2,3.8 M 7.8,1.4 L 10.2,3.8 L 7.8,6.2 M 10.2,8.2 L 1.8,8.2 M 4.2,5.8 L 1.8,8.2 L 4.2,10.6</StreamGeometry>
+      <!-- An arrow down into a tray: saved to a file. -->
+      <StreamGeometry x:Key="Caddis.Icon.Save">M 6,1.5 L 6,7.6 M 3.5,5.1 L 6,7.6 L 8.5,5.1 M 1.8,8.2 L 1.8,10.3 L 10.2,10.3 L 10.2,8.2</StreamGeometry>
+      <StreamGeometry x:Key="Caddis.Icon.Show">M 2.8,4.4 L 6,7.6 L 9.2,4.4</StreamGeometry>
+      <StreamGeometry x:Key="Caddis.Icon.Hide">M 2.8,7.6 L 6,4.4 L 9.2,7.6</StreamGeometry>
+      <!-- A bin. -->
+      <StreamGeometry x:Key="Caddis.Icon.Clear">M 1.8,3.3 L 10.2,3.3 M 4.6,3.3 L 4.6,1.7 L 7.4,1.7 L 7.4,3.3 M 3.1,3.3 L 3.7,10.3 L 8.3,10.3 L 8.9,3.3</StreamGeometry>
+      <!-- An arrow out of a box: opens in the browser. -->
+      <StreamGeometry x:Key="Caddis.Icon.Open">M 7,1.8 L 10.2,1.8 L 10.2,5 M 10.2,1.8 L 5.6,6.4 M 8.8,7.2 L 8.8,10.2 L 1.8,10.2 L 1.8,3.2 L 4.8,3.2</StreamGeometry>
     </ResourceDictionary>
   </UserControl.Resources>
+
+  <!-- A button's icon and text, see IconLabel in PanelView.fs. The icon takes the color of the text, which the button's theme sets,
+       e.g. gray while the button is disabled. -->
+  <UserControl.DataTemplates>
+    <DataTemplate x:DataType="local:IconLabel">
+      <StackPanel Orientation="Horizontal" Spacing="5">
+        <Path Classes="buttonIcon" Data="{Binding Icon}" Stroke="{Binding #IconText.Foreground}" />
+        <TextBlock x:Name="IconText" Text="{Binding Text}" VerticalAlignment="Center" />
+      </StackPanel>
+    </DataTemplate>
+  </UserControl.DataTemplates>
 
   <UserControl.Styles>
     <!-- The names of the rows: Server, F# session and Agents, Settings, and the names in the settings. -->
@@ -38,6 +66,27 @@
       <Setter Property="MinHeight" Value="20" />
       <Setter Property="Padding" Value="6,0" />
     </Style>
+    <Style Selector="Path.buttonIcon">
+      <Setter Property="Width" Value="12" />
+      <Setter Property="Height" Value="12" />
+      <Setter Property="StrokeThickness" Value="1.3" />
+      <Setter Property="StrokeLineCap" Value="Round" />
+      <Setter Property="StrokeJoin" Value="Round" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <!-- The buttons of the status, in one column at the right: as wide as the widest of them, Cancel or Set up, so that
+         nothing moves when one of them shows. -->
+    <Style Selector="Button.action">
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+      <Setter Property="MinWidth" Value="78" />
+      <Setter Property="Margin" Value="8,0,0,0" />
+    </Style>
+    <!-- The buttons of the agents in the settings, the runs and the internal errors: the same width in each group,
+         from the SharedSizeGroup of their column. -->
+    <Style Selector=":is(Button).fill">
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+      <Setter Property="Margin" Value="4,0,0,0" />
+    </Style>
     <!-- The state of the server, the F# session and the agents: green while listening, ready or set up for this app,
          blue while a run is in progress, amber while an agent is set up for another app or the session failed, gray otherwise. -->
     <Style Selector="Ellipse.dot">
@@ -56,10 +105,8 @@
     <Style Selector="Ellipse.dot.run">
       <Setter Property="Fill" Value="#2B88D8" />
     </Style>
-    <!-- An AI agent: its dot, its name, how long ago its latest request came, muted, and a button to set it up or to switch it
-         to this app, only when there is something to do. -->
-    <Style Selector="StackPanel.agent">
-      <Setter Property="Orientation" Value="Horizontal" />
+    <!-- An AI agent in the status: its dot, its name, and muted how long ago its latest request came or where it is set up. -->
+    <Style Selector="DockPanel.agent">
       <Setter Property="Height" Value="26" />
       <Setter Property="Margin" Value="0,0,14,0" />
       <Setter Property="Background" Value="Transparent" />
@@ -181,7 +228,8 @@
       </Grid.RowDefinitions>
 
       <StackPanel Spacing="4" Margin="0,0,0,6">
-        <!-- The status: a row each for the server, the F# session and the agents, with a dot for the state and the row's buttons at the right. -->
+        <!-- The status: a row each for the server, the F# session and the agents, with a dot for the state and the row's button
+             in a column at the right. -->
         <Grid>
           <Grid.ColumnDefinitions>
             <ColumnDefinition Width="Auto" SharedSizeGroup="Icon" />
@@ -200,7 +248,7 @@
           </Border>
 
           <TextBlock Grid.Column="1" Classes="label" Text="Server" />
-          <!-- While the server listens, its URL, which a click copies. -->
+          <!-- While the server listens, its URL without http://, so that the port shows also in narrow panels. A click copies the whole URL. -->
           <DockPanel Grid.Column="2" LastChildFill="False" VerticalAlignment="Center">
             <Ellipse x:Name="ServerDot" Classes="dot" />
             <Button x:Name="CopyUrl" Theme="{StaticResource Caddis.FlatButton}" Margin="-4,0,0,0" IsVisible="False">
@@ -218,7 +266,9 @@
             <TextBlock x:Name="CopiedNote" Classes="muted" IsVisible="False" Margin="4,0,0,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
             <TextBlock x:Name="ServerStopped" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
           </DockPanel>
-          <Button x:Name="StartStop" Grid.Column="3" Content="Start" MinWidth="52" HorizontalAlignment="Right" Margin="6,0,0,0" />
+          <Button x:Name="StartStop" Grid.Column="3" Classes="action">
+            <local:IconLabel Icon="{StaticResource Caddis.Icon.Start}" Text="Start" />
+          </Button>
 
           <TextBlock Grid.Row="1" Grid.Column="1" Classes="label" Text="F# session" />
           <!-- While a run waits or runs: the text and the color of the frame around the drawing area, see PanelView.fs. -->
@@ -228,40 +278,43 @@
               <TextBlock x:Name="FsiStatus" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
             </DockPanel>
           </Border>
-          <!-- Cancel only while a run is in progress. -->
-          <StackPanel Grid.Row="1" Grid.Column="3" Orientation="Horizontal" Spacing="4" HorizontalAlignment="Right" Margin="6,0,0,0">
-            <Button x:Name="Cancel" Content="Cancel" IsVisible="False" />
-            <Button x:Name="Reset" Content="Reset" />
-          </StackPanel>
+          <!-- One place: Cancel takes the place of Reset while a run is in progress, so that nothing moves. -->
+          <Panel Grid.Row="1" Grid.Column="3">
+            <Button x:Name="Reset" Classes="action">
+              <local:IconLabel Icon="{StaticResource Caddis.Icon.Reset}" Text="Reset" />
+            </Button>
+            <Button x:Name="Cancel" Classes="action" IsVisible="False">
+              <local:IconLabel Icon="{StaticResource Caddis.Icon.Cancel}" Text="Cancel" />
+            </Button>
+          </Panel>
 
-          <!-- While the server is running: whether Claude Code, Codex and Claude Desktop are set up for this app, how long ago their latest
-               request came, and a button to set them up or to switch them to this app. The tooltips name their state, their latest request
-               and the commands of the buttons, a right-click on an agent copies them. The note says what the last click did. -->
+          <!-- While the server is running: the agents that are set up, green for this app and amber for another one, with how long ago
+               their latest request came, and agents that are not set up but sent a request, e.g. set up only for a project.
+               Their tooltips name their state and latest request. Setting them up is under Settings: while none is set up for this app,
+               Set up unfolds the settings. -->
           <TextBlock x:Name="AgentsLabel" Grid.Row="2" Grid.Column="1" Classes="label top" Text="Agents" IsVisible="False" Margin="0,5,8,0" />
-          <StackPanel x:Name="Agents" Grid.Row="2" Grid.Column="2" Grid.ColumnSpan="2" IsVisible="False">
-            <WrapPanel>
-              <StackPanel x:Name="ClaudeRow" Classes="agent">
-                <Ellipse x:Name="ClaudeDot" Classes="dot" />
-                <TextBlock x:Name="ClaudeState" VerticalAlignment="Center" />
-                <TextBlock x:Name="ClaudeLatest" Classes="muted" VerticalAlignment="Center" Margin="5,0,0,0" IsVisible="False" />
-                <Button x:Name="ClaudeAction" Classes="small" Margin="6,0,0,0" />
-              </StackPanel>
-              <StackPanel x:Name="CodexRow" Classes="agent">
-                <Ellipse x:Name="CodexDot" Classes="dot" />
-                <TextBlock x:Name="CodexState" VerticalAlignment="Center" />
-                <TextBlock x:Name="CodexLatest" Classes="muted" VerticalAlignment="Center" Margin="5,0,0,0" IsVisible="False" />
-                <Button x:Name="CodexAction" Classes="small" Margin="6,0,0,0" />
-              </StackPanel>
-              <!-- Only if Claude Desktop is installed. It gets an extension, not a command. -->
-              <StackPanel x:Name="DesktopRow" Classes="agent">
-                <Ellipse x:Name="DesktopDot" Classes="dot" />
-                <TextBlock x:Name="DesktopState" VerticalAlignment="Center" />
-                <TextBlock x:Name="DesktopLatest" Classes="muted" VerticalAlignment="Center" Margin="5,0,0,0" IsVisible="False" />
-                <Button x:Name="DesktopAction" Classes="small" Margin="6,0,0,0" />
-              </StackPanel>
-            </WrapPanel>
-            <TextBlock x:Name="AgentNote" Classes="muted" TextWrapping="Wrap" IsVisible="False" Margin="0,0,0,2" />
-          </StackPanel>
+          <WrapPanel x:Name="AgentsSummary" Grid.Row="2" Grid.Column="2" Grid.ColumnSpan="2" IsVisible="False">
+            <DockPanel x:Name="ClaudeItem" Classes="agent">
+              <Ellipse x:Name="ClaudeItemDot" Classes="dot" />
+              <TextBlock x:Name="ClaudeItemName" VerticalAlignment="Center" />
+              <TextBlock x:Name="ClaudeItemState" Classes="muted" VerticalAlignment="Center" Margin="5,0,0,0" TextTrimming="CharacterEllipsis" />
+            </DockPanel>
+            <DockPanel x:Name="CodexItem" Classes="agent">
+              <Ellipse x:Name="CodexItemDot" Classes="dot" />
+              <TextBlock x:Name="CodexItemName" VerticalAlignment="Center" />
+              <TextBlock x:Name="CodexItemState" Classes="muted" VerticalAlignment="Center" Margin="5,0,0,0" TextTrimming="CharacterEllipsis" />
+            </DockPanel>
+            <DockPanel x:Name="DesktopItem" Classes="agent">
+              <Ellipse x:Name="DesktopItemDot" Classes="dot" />
+              <TextBlock x:Name="DesktopItemName" VerticalAlignment="Center" />
+              <TextBlock x:Name="DesktopItemState" Classes="muted" VerticalAlignment="Center" Margin="5,0,0,0" TextTrimming="CharacterEllipsis" />
+            </DockPanel>
+          </WrapPanel>
+          <TextBlock x:Name="AgentsNone" Grid.Row="2" Grid.Column="2" Classes="muted" VerticalAlignment="Top" Margin="0,5,0,0"
+                     TextTrimming="CharacterEllipsis" IsVisible="False" />
+          <Button x:Name="AgentsSetUp" Grid.Row="2" Grid.Column="3" Classes="action" VerticalAlignment="Top" Margin="8,1,0,1" IsVisible="False">
+            <local:IconLabel Icon="{StaticResource Caddis.Icon.Add}" Text="Set up…" />
+          </Button>
         </Grid>
 
         <!-- The Settings row unfolds the settings right below it. Folded, it shows the version of Caddis. -->
@@ -285,8 +338,10 @@
           </Grid>
         </ToggleButton>
 
-        <!-- One setting per line, so that nothing moves when the panel is resized. Then the version of Caddis and of the runtime. -->
-        <Border x:Name="Settings" IsVisible="{Binding #SettingsToggle.IsChecked}" Padding="0,4,8,6" CornerRadius="2"
+        <!-- While the server is running, the agents first: one per line, with its state and a button to set it up or to switch it
+             to this app, only when there is something to do. Then one setting per line, so that nothing moves when the panel is resized,
+             and the version of Caddis and of the runtime. -->
+        <Border x:Name="Settings" IsVisible="{Binding #SettingsToggle.IsChecked}" Padding="0,4,4,6" CornerRadius="2"
                 Background="{DynamicResource Caddis.Surface}" BorderBrush="{DynamicResource Caddis.Divider}" BorderThickness="1">
           <Grid>
             <Grid.ColumnDefinitions>
@@ -298,14 +353,60 @@
               <RowDefinition Height="Auto" />
               <RowDefinition Height="Auto" />
               <RowDefinition Height="Auto" />
+              <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
-            <TextBlock x:Name="ModeLabel" Grid.Column="1" Classes="label" Text="Run on" />
-            <ComboBox x:Name="Mode" Grid.Column="2" MinWidth="150" HorizontalAlignment="Left">
+            <!-- Claude Code, Codex and, if it is installed, Claude Desktop: a dot for the state, the name, muted how long ago the latest
+                 request came or where the agent is set up, and Set up, Switch here, or Cancel while a switch waits. The buttons have the
+                 same width. The tooltips name the state, the latest request and what the buttons do, step by step. A right-click on
+                 Claude Code or Codex copies the commands. The note says what the last click did. -->
+            <TextBlock x:Name="AgentsSetupLabel" Classes="label top" Grid.Column="1" Text="Agents" IsVisible="False" Margin="0,5,8,0" />
+            <StackPanel x:Name="Agents" Grid.Column="2" IsVisible="False" Margin="0,0,0,6">
+              <Grid x:Name="ClaudeRow" MinHeight="26" Background="Transparent">
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="*" />
+                  <ColumnDefinition Width="Auto" SharedSizeGroup="AgentAction" />
+                </Grid.ColumnDefinitions>
+                <DockPanel VerticalAlignment="Center">
+                  <Ellipse x:Name="ClaudeDot" Classes="dot" />
+                  <TextBlock x:Name="ClaudeName" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                  <TextBlock x:Name="ClaudeState" Classes="muted" VerticalAlignment="Center" Margin="6,0,0,0" TextTrimming="CharacterEllipsis" />
+                </DockPanel>
+                <Button x:Name="ClaudeAction" Grid.Column="1" Classes="fill" />
+              </Grid>
+              <Grid x:Name="CodexRow" MinHeight="26" Background="Transparent">
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="*" />
+                  <ColumnDefinition Width="Auto" SharedSizeGroup="AgentAction" />
+                </Grid.ColumnDefinitions>
+                <DockPanel VerticalAlignment="Center">
+                  <Ellipse x:Name="CodexDot" Classes="dot" />
+                  <TextBlock x:Name="CodexName" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                  <TextBlock x:Name="CodexState" Classes="muted" VerticalAlignment="Center" Margin="6,0,0,0" TextTrimming="CharacterEllipsis" />
+                </DockPanel>
+                <Button x:Name="CodexAction" Grid.Column="1" Classes="fill" />
+              </Grid>
+              <!-- Only if Claude Desktop is installed. It gets an extension, not a command. -->
+              <Grid x:Name="DesktopRow" MinHeight="26" Background="Transparent">
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="*" />
+                  <ColumnDefinition Width="Auto" SharedSizeGroup="AgentAction" />
+                </Grid.ColumnDefinitions>
+                <DockPanel VerticalAlignment="Center">
+                  <Ellipse x:Name="DesktopDot" Classes="dot" />
+                  <TextBlock x:Name="DesktopName" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                  <TextBlock x:Name="DesktopState" Classes="muted" VerticalAlignment="Center" Margin="6,0,0,0" TextTrimming="CharacterEllipsis" />
+                </DockPanel>
+                <Button x:Name="DesktopAction" Grid.Column="1" Classes="fill" />
+              </Grid>
+              <TextBlock x:Name="AgentNote" Classes="muted" TextWrapping="Wrap" IsVisible="False" Margin="0,2,0,0" />
+            </StackPanel>
+            <TextBlock x:Name="ModeLabel" Grid.Row="1" Grid.Column="1" Classes="label" Text="Run on" />
+            <ComboBox x:Name="Mode" Grid.Row="1" Grid.Column="2" MinWidth="150" HorizontalAlignment="Left">
               <ComboBoxItem Content="UI thread" />
               <ComboBoxItem Content="Background thread" />
             </ComboBox>
-            <TextBlock Grid.Row="1" Grid.Column="1" Classes="label top" Text="Options" Margin="0,9,8,0" />
-            <StackPanel Grid.Row="1" Grid.Column="2" Margin="0,6,0,0" Spacing="2">
+            <TextBlock Grid.Row="2" Grid.Column="1" Classes="label top" Text="Options" Margin="0,9,8,0" />
+            <StackPanel Grid.Row="2" Grid.Column="2" Margin="0,6,0,0" Spacing="2">
               <CheckBox x:Name="AutoStart" Content="Start with host" />
               <CheckBox x:Name="Echo">
                 <TextBlock Text="Echo output to the command line" TextWrapping="Wrap" />
@@ -317,12 +418,14 @@
                 <TextBlock Text="Frame the drawing area while a run is in progress" TextWrapping="Wrap" />
               </CheckBox>
             </StackPanel>
-            <TextBlock Grid.Row="2" Grid.Column="1" Classes="label top" Text="Version" Margin="0,8,8,0" />
-            <StackPanel Grid.Row="2" Grid.Column="2" Margin="0,8,0,0" Spacing="2">
+            <TextBlock Grid.Row="3" Grid.Column="1" Classes="label top" Text="Version" Margin="0,8,8,0" />
+            <StackPanel Grid.Row="3" Grid.Column="2" Margin="0,8,0,0" Spacing="2">
               <TextBlock x:Name="Version" TextWrapping="Wrap" />
               <TextBlock x:Name="RuntimeInfo" Classes="muted" TextWrapping="Wrap" />
-              <Button x:Name="GitHub" Theme="{StaticResource Caddis.FlatButton}" Content="Caddis on GitHub" HorizontalAlignment="Left"
-                      Margin="-4,0,0,0" Foreground="{DynamicResource Caddis.Accent}" />
+              <Button x:Name="GitHub" Theme="{StaticResource Caddis.FlatButton}" HorizontalAlignment="Left"
+                      Margin="-4,0,0,0" Foreground="{DynamicResource Caddis.Accent}">
+                <local:IconLabel Icon="{StaticResource Caddis.Icon.Open}" Text="Caddis on GitHub" />
+              </Button>
             </StackPanel>
           </Grid>
         </Border>
@@ -356,7 +459,9 @@
               <Path Stroke="White" StrokeThickness="1.8" StrokeLineCap="Round" Data="M 7,6.4 L 7,10.3 M 7,3.95 L 7,4.05" />
             </Panel>
             <TextBlock x:Name="SdkText" Grid.Column="1" TextWrapping="Wrap" VerticalAlignment="Center" />
-            <Button x:Name="GetSdk" Grid.Column="2" Classes="small" Content="Get the .NET SDK" Margin="8,0,0,0" />
+            <Button x:Name="GetSdk" Grid.Column="2" Classes="small" Margin="8,0,0,0">
+              <local:IconLabel Icon="{StaticResource Caddis.Icon.Open}" Text="Get the .NET SDK" />
+            </Button>
           </Grid>
         </Border>
 
@@ -367,7 +472,8 @@
             <Grid.ColumnDefinitions>
               <ColumnDefinition Width="Auto" SharedSizeGroup="Icon" />
               <ColumnDefinition Width="*" />
-              <ColumnDefinition Width="Auto" />
+              <ColumnDefinition Width="Auto" SharedSizeGroup="ErrorButton" />
+              <ColumnDefinition Width="Auto" SharedSizeGroup="ErrorButton" />
             </Grid.ColumnDefinitions>
             <!-- An amber triangle with an exclamation mark, the same in light and dark themes. -->
             <Panel Classes="icon" Width="14" Height="14">
@@ -375,22 +481,33 @@
               <Path Stroke="#1F1F1F" StrokeThickness="1.6" StrokeLineCap="Round" Data="M 7,5 L 7,8.4 M 7,10.3 L 7,10.4" />
             </Panel>
             <TextBlock x:Name="ErrorsText" Grid.Column="1" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" Margin="8,0,0,0">
-              <ToggleButton x:Name="ErrorsToggle" Classes="small" Content="Show" />
-              <Button x:Name="ClearErrors" Classes="small" Content="Clear" />
-            </StackPanel>
-            <Grid x:Name="ErrorsPane" Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" IsVisible="{Binding #ErrorsToggle.IsChecked}" Margin="0,4,0,1">
+            <ToggleButton x:Name="ErrorsToggle" Grid.Column="2" Classes="small fill">
+              <local:IconLabel Icon="{StaticResource Caddis.Icon.Show}" Text="Show" />
+            </ToggleButton>
+            <Button x:Name="ClearErrors" Grid.Column="3" Classes="small fill">
+              <local:IconLabel Icon="{StaticResource Caddis.Icon.Clear}" Text="Clear" />
+            </Button>
+            <Grid x:Name="ErrorsPane" Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="3" IsVisible="{Binding #ErrorsToggle.IsChecked}" Margin="0,4,0,1">
               <TextBox x:Name="ErrorList" Theme="{StaticResource Caddis.OutputTextBox}" MaxHeight="160" />
             </Grid>
           </Grid>
         </Border>
       </StackPanel>
 
-      <!-- The recent runs, newest first. Export all saves the code of the successful F# runs in the list. -->
-      <Grid Grid.Row="1" ColumnDefinitions="Auto,Auto,*,Auto" Margin="0,0,0,3">
+      <!-- The recent runs, newest first. Export all saves the code of the successful F# runs in the list.
+           It has the width of Run again and Export below, and Export is right below it. -->
+      <Grid Grid.Row="1" Margin="0,0,0,3">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="Auto" />
+          <ColumnDefinition Width="Auto" />
+          <ColumnDefinition Width="*" />
+          <ColumnDefinition Width="Auto" SharedSizeGroup="RunButton" />
+        </Grid.ColumnDefinitions>
         <TextBlock Text="Runs" FontWeight="SemiBold" VerticalAlignment="Center" />
         <TextBlock x:Name="RunCount" Grid.Column="1" Classes="muted" Margin="6,0,0,0" VerticalAlignment="Center" />
-        <Button x:Name="ExportAll" Grid.Column="3" Classes="small" Content="Export all" IsEnabled="False" />
+        <Button x:Name="ExportAll" Grid.Column="3" Classes="small fill" IsEnabled="False">
+          <local:IconLabel Icon="{StaticResource Caddis.Icon.Save}" Text="Export all" />
+        </Button>
       </Grid>
 
       <!-- A row per run: the icon of its status, its id, the first line of its code or its first command, its start time and its duration,
@@ -434,15 +551,26 @@
       <Grid Grid.Row="4" RowDefinitions="Auto,*">
         <!-- The selected run: the icon of its status, its id, then its status, duration, start time and thread.
              The tooltip names its script. Run again and Export are enabled for F# runs. -->
-        <Grid x:Name="RunHeader" ColumnDefinitions="Auto,Auto,*,Auto,Auto" MinHeight="26" Margin="0,0,0,2" Background="Transparent">
+        <Grid x:Name="RunHeader" MinHeight="26" Margin="0,0,0,2" Background="Transparent">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto" />
+            <ColumnDefinition Width="Auto" />
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="Auto" SharedSizeGroup="RunButton" />
+            <ColumnDefinition Width="Auto" SharedSizeGroup="RunButton" />
+          </Grid.ColumnDefinitions>
           <Panel x:Name="RunIcon" Width="14" Height="14" Margin="0,0,6,0" VerticalAlignment="Center" IsVisible="False">
             <Ellipse x:Name="RunIconDisc" />
             <Path x:Name="RunIconGlyph" Classes="glyph" />
           </Panel>
           <TextBlock x:Name="RunId" Grid.Column="1" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,6,0" />
-          <TextBlock x:Name="RunSummary" Grid.Column="2" Classes="muted" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-          <Button x:Name="RunAgain" Grid.Column="3" Classes="small" Content="Run again" IsEnabled="False" Margin="6,0,4,0" />
-          <Button x:Name="ExportCode" Grid.Column="4" Classes="small" Content="Export" IsEnabled="False" />
+          <TextBlock x:Name="RunSummary" Grid.Column="2" Classes="muted" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="0,0,2,0" />
+          <Button x:Name="RunAgain" Grid.Column="3" Classes="small fill" IsEnabled="False">
+            <local:IconLabel Icon="{StaticResource Caddis.Icon.Start}" Text="Run again" />
+          </Button>
+          <Button x:Name="ExportCode" Grid.Column="4" Classes="small fill" IsEnabled="False">
+            <local:IconLabel Icon="{StaticResource Caddis.Icon.Save}" Text="Export" />
+          </Button>
         </Grid>
         <TabControl Grid.Row="1">
           <TabItem Header="Output">
