@@ -61,21 +61,6 @@ The settings are saved in `%AppData%\Caddis\settings-rhino.json` on Windows and 
 
 </details>
 
-## While a run is in progress
-
-While Caddis runs F# code, Rhino commands or an export, a dark yellow frame surrounds the viewports,
-with a label at the top such as `Caddis running r12 · 4 s`, so you can see when something other than you is working in Rhino:
-
-- On the `UI thread` (the default) Rhino is blocked until the run ends. The frame tells you why, and its time keeps counting.
-  Once Windows counts Rhino as not responding, the label adds `Rhino waits for it`.
-- On a `Background thread` Rhino stays usable, and the frame warns you that a script may change the document while you work. The label says `background`.
-
-A floating viewport gets a frame of its own. Rhino's taskbar button shows a Caddis badge during the run, also while Rhino is minimized.
-A finished run stays shown for 1.5 s, so that short runs don't flash.
-On Windows the frame is drawn by Caddis' own windows, not by Rhino, so Rhino doesn't redraw the viewports for it, and captures with `caddis_capture_viewport`, `RhinoView.CaptureToBitmap` or `ViewCaptureToFile`, and prints, don't include it.
-On Mac Rhino draws a border with the label in every viewport instead; it can't count while a run blocks Rhino.
-
-Turn it off with `Frame the drawing area while a run is in progress` in the panel's settings.
 
 ## The Caddis panel
 
@@ -125,6 +110,44 @@ docked, to the tabs of a panel it was docked with; floating, to its place on the
 Its content is the Avalonia panel shared with Revit and AutoCAD in `Caddis.UI`, hosted in Rhino's Eto docking container.
 Rhino supplies its theme colors and the additional command-line settings.
 
+</details>
+
+<details>
+<summary>While a run is in progress</summary>
+
+While Caddis runs F# code, Rhino commands or an export, a dark yellow frame surrounds the viewports,
+with a label at the top such as `Caddis running r12 · 4 s`, so you can see when something other than you is working in Rhino:
+
+- On the `UI thread` (the default) Rhino is blocked until the run ends. The frame tells you why, and its time keeps counting.
+  Once Windows counts Rhino as not responding, the label adds `Rhino waits for it`.
+- On a `Background thread` Rhino stays usable, and the frame warns you that a script may change the document while you work. The label says `background`.
+
+![Rhino's viewports in a dark yellow frame, with the label "Caddis running r5 · 6 s · Rhino waits for it" at the middle of its top edge, during a run that blocks Rhino](Docs/run-frame.png)
+
+The label says what the run does, and changes with it:
+
+| When | Label |
+|---|---|
+| A run on the UI thread has started. Its time counts from 1 s on | ![Caddis running r5 · 1 s](Docs/run-label-running.png) |
+| It still blocks Rhino after about 5 s, and Windows counts Rhino as not responding | ![Caddis running r5 · 6 s · Rhino waits for it](Docs/run-label-not-responding.png) |
+| It has finished. The frame stays for 1.5 s, then it is gone | ![Caddis r5 finished](Docs/run-label-finished.png) |
+| A run on the background thread | ![Caddis running r8 · background · 2 s](Docs/run-label-background.png) |
+| Rhino commands of `caddis_command` | ![Caddis running commands c10 · 2 s](Docs/run-label-commands.png) |
+
+Rhino's taskbar button during a run, in the 1.5 s after it, and afterwards:
+
+![Rhino's taskbar button three times: with the Caddis badge and a moving bar, with the badge only, and plain](Docs/run-taskbar.png)
+
+The panel's `F# session` row shows the label on the same yellow while the panel can repaint, that is during a run on the background thread:
+
+![The Caddis panel's F# session row on yellow: Caddis running r2 · background · 3 s](Docs/run-panel.png)
+
+A floating viewport gets a frame of its own. Rhino's taskbar button shows a Caddis badge during the run, also while Rhino is minimized.
+A finished run stays shown for 1.5 s, so that short runs don't flash.
+On Windows the frame is drawn by Caddis' own windows, not by Rhino, so Rhino doesn't redraw the viewports for it, and captures with `caddis_capture_viewport`, `RhinoView.CaptureToBitmap` or `ViewCaptureToFile`, and prints, don't include it.
+On Mac Rhino draws a border with the label in every viewport instead; it can't count while a run blocks Rhino.
+
+Turn it off with `Frame the drawing area while a run is in progress` in the panel's settings.
 </details>
 
 ## Rhino commands

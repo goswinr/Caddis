@@ -143,6 +143,27 @@ When a run can't start, e.g. while a dialog is open, the label says after half a
 Revit's taskbar button shows a Caddis badge during the run, also while Revit is minimized, and the panel's `F# session` row shows the label on the same yellow.
 Captures with `caddis_capture_viewport` don't include the frame. Turn it off with `Frame the drawing area while a run is in progress` in the panel's settings.
 
+![Revit with a sheet in a dark yellow frame and the label "Caddis running r3 · 7 s · Revit waits for it", while Properties and the Project Browser stay outside the frame](Docs/run-frame.png)
+
+The label says what the run does, and changes with it:
+
+| When | Label |
+|---|---|
+| A run on the UI thread waits to start, here while Revit's Options dialog is open | ![Caddis r8 waits for Revit: finish the command or close the dialog](Docs/run-label-waiting.png) |
+| It has started. Its time counts from 1 s on | ![Caddis running r3 · 2 s](Docs/run-label-running.png) |
+| It still blocks Revit after about 5 s, and Windows counts Revit as not responding | ![Caddis running r3 · 7 s · Revit waits for it](Docs/run-label-not-responding.png) |
+
+When it has finished, the label says `Caddis r3 finished` for 1.5 s, then the frame is gone.
+Tiled views get a frame each, the active one the label:
+
+![Four tiled views of Revit, 3D, L1, L2 and a sheet, each in a dark yellow frame, the 3D view with the label "Caddis running r6 · 2 s"](Docs/run-tiled.png)
+
+The panel's `F# session` row shows the label on the same yellow while the panel can repaint, that is during a run on the background thread, and the run's time in the list of runs too:
+
+![The Caddis panel in Revit: the F# session row on yellow saying Caddis running r12 · background · 2 s, and the run r12 with running .. on yellow](Docs/run-panel.png)
+
+The screenshots were taken in Revit 2026.5 with the build that became Caddis 0.3.10, which still called itself 0.3.9.
+
 ## Differences to Rhino
 - The Revit API can only be used in Revit's API context, being on the UI thread is not enough.
   Runs on the `ui` thread (the default) run inside an external event, which Revit runs only while no command, edit mode or modal dialog is active.

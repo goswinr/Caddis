@@ -86,6 +86,25 @@ The screenshots were taken in AutoCAD 2025 with its update 25.0.189 and Caddis 0
 It is scriptable, e.g. `(command "CADDIS" "_Start")`. `CADDISPANEL` shows the panel too.
 Caddis writes its messages to the command line and to `%AppData%\Caddis\autocad.log`, which also has the messages from when no drawing was open.
 
+## While a run is in progress
+
+While Caddis runs F# code, commands or an export, a dark yellow frame surrounds the drawing area, without the file tabs, the layout tabs and the palettes,
+with a label such as `Caddis running r12 · 4 s`. It is drawn by Caddis' own windows, so its time keeps counting while a run blocks AutoCAD.
+AutoCAD's taskbar button shows a Caddis badge during the run, also while AutoCAD is minimized. Captures don't include the frame.
+Turn it off with `Frame the drawing area while a run is in progress` in the panel's settings.
+
+![AutoCAD with its drawing area in a dark yellow frame and the label "Caddis running r1 · 7 s · AutoCAD waits for it" at the middle of its top edge, the file tabs, the layout tabs and the Caddis palette outside the frame](Docs/run-frame.png)
+
+The panel still says `Ready` there: it runs on AutoCAD's main thread, which the run blocks, so it shows the run once it has ended. The frame and the taskbar show it meanwhile.
+
+| When | Label |
+|---|---|
+| A run on the main thread has started. Its time counts from 1 s on | ![Caddis running r1 · 2 s](Docs/run-label-running.png) |
+| It still blocks AutoCAD after about 5 s, and Windows counts AutoCAD as not responding | ![Caddis running r1 · 7 s · AutoCAD waits for it](Docs/run-label-not-responding.png) |
+
+When it has finished, the label says `Caddis r1 finished` for 1.5 s, then the frame is gone. Commands of `caddis_command` say `Caddis running commands c2 · 2 s`.
+The screenshot was taken in AutoCAD 2025 with its update 25.0.189 and the build that became Caddis 0.3.10.
+
 ## How runs work in AutoCAD
 
 - **Application context.** Caddis runs code from AutoCAD's message loop, like the code of a modeless window, not inside a command.
@@ -101,9 +120,6 @@ Caddis writes its messages to the command line and to `%AppData%\Caddis\autocad.
 - **Background mode.** Every call of the AutoCAD API must be inside `Caddis.Script.OnUi(fun () -> ...)`. Caddis locks the drawing for each call,
   so each call that changes something is its own undo step. `caddis_undo` works only for a run with exactly one of them.
 - **Redraw.** The views are redrawn after each run.
-- **Frame.** While Caddis runs F# code, commands or an export, a dark yellow frame surrounds the drawing area, without the file tabs and the layout tabs,
-  with a label such as `Caddis running r12 · 4 s`. It is drawn by Caddis' own windows, so it keeps counting while a run blocks AutoCAD; once Windows counts AutoCAD as not responding the label adds `AutoCAD waits for it`.
-  AutoCAD's taskbar button shows a Caddis badge during the run. Captures don't include the frame. The panel's settings turn it off.
 - **Command line.** The result of a run has what it wrote to AutoCAD's command line, e.g. with `Editor.WriteMessage`, read from AutoCAD's history as for `caddis_command`.
   It leaves out what Caddis wrote there itself, its echo of the output with `echoOutput` on, and AutoCAD's prompt.
   AutoCAD's messages start with a line break, so a run's last message is still the current line when it ends, which isn't in the history: then Caddis ends that line.
