@@ -6,6 +6,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.11] - 2026-12-05
+
 ### Changed
 - The panel's buttons line up at any width of the panel: `Stop`, `Reset` and `Set up…` have one width in a column at the right, and so do `Export all`, `Run again` and `Export`, with `Export` right below `Export all`. While a run is in progress, `Cancel` takes the place of `Reset` instead of pushing it aside.
 - Each button in the panel has an icon before its text, e.g. a square on `Stop` and an arrow into a tray on `Export`.
