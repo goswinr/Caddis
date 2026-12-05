@@ -52,6 +52,11 @@ let assertOk (run: Run) =
     if run.Status <> Succeeded then
         failwith $"Expected status ok but got {RunStatus.toString run.Status}.\nexception: {run.Outcome.exn}\ndiagnostics: {run.Outcome.diagnostics}\nmessage: {run.Outcome.message}"
 
+/// Like Assert.Equal of the status, but a failure shows why the run ended as it did, e.g. the compiler's errors.
+let assertStatus (expected: RunStatus) (run: Run) =
+    if run.Status <> expected then
+        failwith $"Expected status {RunStatus.toString expected} but got {RunStatus.toString run.Status}.\nexception: {run.Outcome.exn}\ndiagnostics: {run.Outcome.diagnostics}\nmessage: {run.Outcome.message}"
+
 /// Delays UI dispatch like a host waiting for a modal dialog, and allows finalization failures.
 type QueuedHost() =
     let inner = new HeadlessHost(ignore)

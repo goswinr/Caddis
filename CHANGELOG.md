@@ -6,6 +6,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- On .NET Framework, in Rhino 8 started on .NET Framework and in Revit 2024, a background run that was cancelled or timed out could, rarely, end as a runtime error, stay `running` for good, or keep every later run from starting until the app restarted. Caddis stops such a run by aborting its thread, and the abort could arrive after the run's code had already returned. The run's thread now waits for that abort where Caddis handles it.
+
 ## [0.3.10] - 2026-12-05
 
 ### Added

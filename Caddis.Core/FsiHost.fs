@@ -302,6 +302,9 @@ type FsiHost(host: ICaddisHost, getSettings: unit -> CaddisSettings, runs: RunRe
     /// The run whose code FSI is evaluating, and its thread. Only in background mode.
     let mutable evaluating: (Run * Thread) option = None
 
+    /// The abort that tryTakeStop prepared for a run, which the run's thread waits for once FSI returned, see awaitAbort.
+    let mutable pendingAbort: (Run * Task) option = None
+
     /// Called under the state lock. Takes the thread of the run, so that it is aborted only once.
     /// On .NET Framework FCS has no CancellationTokenSource, an interactive session catches a ThreadAbortException,
     /// resets it and returns an OperationCanceledException.
@@ -310,9 +313,30 @@ type FsiHost(host: ICaddisHost, getSettings: unit -> CaddisSettings, runs: RunRe
         match evaluating with
         | Some(r, thread) when obj.ReferenceEquals(r, run) ->
             evaluating <- None
-            // Abort blocks while the thread is in a finally block, so never under a lock.
-            Some(fun () -> Task.Run(fun () -> try thread.Abort() with _ -> ()) |> ignore)
+            // Abort blocks while the thread is in a finally block, so never under a lock: the task starts after it.
+            let abort = new Task(fun () -> try thread.Abort() with _ -> ())
+            pendingAbort <- Some(run, abort)
+            Some(fun () -> abort.Start())
         | _ -> None
+
+    /// Called on the run's thread once FSI returned. The abort of a stop taken for the run comes from another thread and
+    /// may arrive later, e.g. while the run completes, where nothing resets it: the run would end as a runtime error, or never.
+    /// So this waits for it here, where the caller resets it like an abort during the evaluation.
+    let awaitAbort (run: Run) =
+        let pending =
+            lock sync (fun () ->
+                match pendingAbort with
+                | Some(r, abort) when obj.ReferenceEquals(r, run) ->
+                    pendingAbort <- None
+                    Some abort
+                | _ -> None)
+        match pending with
+        | Some abort ->
+            abort.Wait()
+            // Abort may return before the exception is raised, at the thread's next safe point. A sleep is one.
+            while (Thread.CurrentThread.ThreadState &&& ThreadState.AbortRequested) = ThreadState.AbortRequested do
+                Thread.Sleep 1
+        | None -> ()
 #else
     /// The internal ControlledExecution of a session.
     /// see https://github.com/dotnet/fsharp/blob/main/src/Compiler/Interactive/ControlledExecution.fs
@@ -516,6 +540,7 @@ type FsiHost(host: ICaddisHost, getSettings: unit -> CaddisSettings, runs: RunRe
                             if run.Mode = Background then lock sync (fun () -> evaluating <- Some(run, Thread.CurrentThread))
                             try s.EvalInteractionNonThrowing(run.Code, run.ScriptPath)
                             finally lock sync (fun () -> evaluating <- None)
+                        awaitAbort run
 #else
                         let result, diagnostics = s.EvalInteractionNonThrowing(run.Code, run.ScriptPath)
 #endif

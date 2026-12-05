@@ -59,7 +59,7 @@ let ``cancels a sleeping run and stays usable`` () =
     | Ok _ -> ()
     | Error msg -> failwith msg
     waitFinished run
-    Assert.Equal(Cancelled, run.Status)
+    assertStatus Cancelled run
     Assert.Equal("7", valueText (eval svc.Value "keptOverCancel"))
 
 [<Fact>]
@@ -69,14 +69,14 @@ let ``cancels a busy loop`` () =
     Task.Delay(500).Wait()
     svc.Value.Fsi.Cancel None |> ignore
     waitFinished run
-    Assert.Equal(Cancelled, run.Status)
+    assertStatus Cancelled run
     Assert.Equal(Some "The run was cancelled.", run.Outcome.message) // not abandoned and reset
     Assert.Equal("8", valueText (eval svc.Value "keptOverBusyCancel"))
 
 [<Fact>]
 let ``times out`` () =
     let run = svc.Value.Eval({ evalArgs "while true do System.Threading.Thread.Sleep 10" with timeoutMs = Some 500 }).Result
-    Assert.Equal(TimedOut, run.Status)
+    assertStatus TimedOut run
     assertOk (eval svc.Value "1 + 1")
 
 [<Theory>]
@@ -99,7 +99,7 @@ let ``cancelling a queued OnUi call returns promptly and never executes its call
             Assert.True(cancellation.Wait 2000, "The cancellation request blocked on the UI queue.")
             match cancellation.Result with Ok _ -> () | Error msg -> failwith msg
         Assert.True(run.Completion.Wait 10000, "The cancelled run did not finish while the UI was blocked.")
-        Assert.Equal((if timeout then TimedOut else Cancelled), run.Status)
+        assertStatus (if timeout then TimedOut else Cancelled) run
         Assert.False(File.Exists marker)
         Assert.Equal("37", valueText (eval service "keptOverQueuedCancel"))
 
@@ -143,7 +143,7 @@ System.IO.File.WriteAllText(@"{after}", "should not run")
         File.WriteAllText(release, "resume")
         Assert.True(drain.Wait 10000)
         waitFinished run
-        Assert.Equal(Cancelled, run.Status)
+        assertStatus Cancelled run
         Assert.Equal(Some "The run was cancelled.", run.Outcome.message) // cleanup after the callback must not abandon the session
         Assert.False(File.Exists after)
     finally

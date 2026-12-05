@@ -41,7 +41,7 @@ let ``reports compile errors with 1-based positions`` () =
 let ``reports runtime errors with the script line`` () =
     // with --optimize+ small functions are inlined, so the line would be the call site, not the line in the function.
     let run = eval svc.Value "let a = 1\nlet b = 2\nif a < b then failwith \"boom\""
-    Assert.Equal(RuntimeError, run.Status)
+    assertStatus RuntimeError run
     let ex = run.Outcome.exn.Value
     Assert.Equal("boom", ex.message)
     Assert.Equal(Some 3, ex.scriptLine)

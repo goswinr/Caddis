@@ -530,7 +530,7 @@ What a request may do while a run is in progress:
 
 - **UI-thread runs can't be cancelled.** With `--exec` FCS evaluates without `ControlledExecution`. `timeoutMs` is ignored, and the MCP result says so.
 - **Background runs on .NET 8 and 10**: Caddis reads the `CancellationTokenSource` of the current evaluation from FCS's private `fsiInterruptController.controlledExecution.cts` and cancels it asynchronously. It takes that exact source, so a later run's is never cancelled.
-- **Background runs on .NET Framework**: `Thread.Abort` of the evaluating thread, from another task. FSI turns the abort into an `OperationCanceledException`.
+- **Background runs on .NET Framework**: `Thread.Abort` of the evaluating thread, from another task. FSI turns the abort into an `OperationCanceledException`. The task may abort the thread only after FSI has returned, e.g. when the cancellation token already woke a script that waited in `OnUi`. So once FSI returns, the thread waits for the abort of a stop taken for its run, and resets it there; arriving later, e.g. in `Run.Complete`, it would end the run as a runtime error or never.
 - **Deadline**: Caddis retries every 250 ms. If the run hasn't finished after 5 s, extended while an `OnUi` callback is still running in the app, it is abandoned: the run ends as cancelled with a message, the old session is left alone, and a new session starts. Values of earlier runs are lost.
 - **Timeout**: `timeoutMs` starts a delay that marks the run as timed out and cancels it like above, status `timeout`.
 - **Command runs** are cancelled by setting a flag, which Rhino's watchdog checks, see [10](#10-rhino-caddisrhino). **Exports** can't be cancelled.
